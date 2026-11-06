@@ -47,7 +47,7 @@ namespace BattleArena
                     string? json = await PacketHelper.ReceiveAsync(_socket);
                     if (json == null) break;
 
-                    HandlePacket(json);
+                    await HandlePacketAsync(json);
                 }
             }
             catch (Exception ex)
@@ -65,7 +65,7 @@ namespace BattleArena
         //
         // 수신 루프를 막지 않기 위해 비동기로 처리합니다.
         // ═══════════════════════════════════════
-        private async void HandlePacket(string json)
+        private async Task HandlePacketAsync(string json)
         {
             dynamic? packet = JsonConvert.DeserializeObject(json);
             if (packet == null) return;
@@ -158,6 +158,12 @@ namespace BattleArena
             catch { }
 
             GameServer.Instance.RemoveSession(PlayerId);
+
+            GameServer.Instance.Broadcast(new NoticePacket
+            {
+                Type = PacketType.PLAYER_OUT,
+                Message = $"{Nickname}님이 퇴장했습니다."
+            });
         }
     }
 }
