@@ -94,9 +94,15 @@ namespace BattleArena
                 //     UDP는 Connect라는 개념이 없습니다
                 // ─────────────────────────────────────────
 
-                _socket = null;            // ← 이 두 줄을 지우고
-                _serverEndPoint = null;    //    직접 만드세요
+                //_socket = null;            // ← 이 두 줄을 지우고
+                //_serverEndPoint = null;    //    직접 만드세요
 
+                //UDP 소켓 생성
+                _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+                //포트 정하기
+                _socket.Bind(new IPEndPoint(IPAddress.Any, 0));
+                //보낼 대상(서버) 주소 저장
+                _serverEndPoint = new IPEndPoint(IPAddress.Parse(SERVER_IP), SERVER_PORT);
 
 
                 _isRunning = true;
@@ -146,10 +152,16 @@ namespace BattleArena
                 //     (서버 TODO 3과 짝입니다)
                 // ─────────────────────────────────────────
 
+                //문자열
+                string msg = $"MOVE|{_playerId}|{_seq}|{x}|{y}";
 
+                //문자열을 byte[]로
+                byte[] data = Encoding.UTF8.GetBytes(msg);
 
+                //서버로 전송
+                await _socket.SendToAsync(new ArraySegment<byte>(data), SocketFlags.None, _serverEndPoint);
 
-                await Task.CompletedTask;   // ← 구현했으면 이 줄은 지우세요
+                //await Task.CompletedTask;   // ← 구현했으면 이 줄은 지우세요
             }
             catch
             {
@@ -221,10 +233,21 @@ namespace BattleArena
             //     players = Parse(latest);
             //     return true;
             // ─────────────────────────────────────────
+            //큐 비우고 마지막 것만 기억
+            string latest = null;
+            while (_stateQueue.TryDequeue(out string msg))
+                latest = msg;
 
-            return false;   // ← 이 줄을 지우고 직접 구현하세요
+            //새로 온 거 없으면 실패
+            if (latest == null) return false;
 
+            //STATE 패킷 아니면 무시
+            if (!latest.StartsWith("STATE")) return false;
 
+            //파싱해서 돌려주기
+            players = Parse(latest);
+            return true;
+            //return false;   // ← 이 줄을 지우고 직접 구현하세요
 
         }
 

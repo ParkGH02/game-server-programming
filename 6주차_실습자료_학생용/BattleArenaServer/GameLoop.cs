@@ -191,7 +191,18 @@ namespace BattleArenaServer
                 //
                 //    예제 F(TickLoop) 의 루프와 같은 구조입니다.
                 // ═══════════════════════════════════════════════
+                // 1. 받은 입력을 줄에 세운다
+                IntakeInputs();
 
+                // 2. 각 줄에서 하나씩 꺼내 쓴다
+                StepPlayers(sessions);
+
+                // 3. 게임 로직
+                if (_tick % SPAWN_TICKS == 0) SpawnItem();
+                await CheckPickupsAsync(sessions);
+
+                // 4. 알려주기
+                await BroadcastAsync(sessions);
             }
         }
 
@@ -244,7 +255,34 @@ namespace BattleArenaServer
                 //    6번은 Dx 에 1 을 적고 횟수만 늘리기 때문입니다.
                 //    그건 TODO 5 의 걸음 쿨타임이 막습니다.
                 // ═══════════════════════════════════════════════
+                // (가) 정말 그 사람이 보낸 건가
+                if (s.UdpEndPoint == null)
+                {
+                    s.UdpEndPoint = cmd.From;
+                    Console.WriteLine($"[UDP] {s.Nickname} 주소 등록 : {cmd.From}");
+                }
+                else if (!s.UdpEndPoint.Equals(cmd.From))
+                {
+                    // 등록된 주소와 다른 곳에서 왔다
+                    _rejectCount++;
+                    continue;
+                }
 
+                // (나) 지난 번호인가
+                if (cmd.Seq <= s.LastSeq)
+                {
+                    _rejectCount++;
+                    continue;
+                }
+                s.LastSeq = cmd.Seq;
+
+                // (다) 한 걸음 거리인가
+                // 교수님 코드 : if(Math.Abs(cmd.Dx) > 1 || Math.Abs(cmd.Dy) > 1)
+                if (cmd.Dx < -1 || cmd.Dx > 1 || cmd.Dy < -1 || cmd.Dy > 1)
+                {
+                    _rejectCount++;
+                    continue;
+                }
 
                 // ═══════════════════════════════════════════════
                 //  TODO 4 — 검사를 통과한 입력을 이 사람의 줄에 세우세요   ★★
@@ -277,7 +315,22 @@ namespace BattleArenaServer
                 //    왜 0 이 아니라 5 인가 — 네트워크는 고르지 않습니다.
                 //    조금 쌓아둬야 울렁임을 흡수해서 안 끊깁니다.
                 // ═══════════════════════════════════════════════
+                // 1. 줄이 없으면 새로 만든다
+                if (!_pending.TryGetValue(cmd.PlayerId, out Queue<InputCommand>? q))
+                {
+                    q = new Queue<InputCommand>();
+                    _pending[cmd.PlayerId] = q;
+                }
 
+                // 2. 줄이 꽉 찼으면 가장 오래된 것을 버린다
+                if (q.Count >= MAX_PENDING)
+                {
+                    q.Dequeue();
+                    //_dropCount++;
+                }
+
+                // (3) 방금 온 입력을 줄 맨 뒤에 세운다
+                q.Enqueue(cmd);
             }
         }
 
@@ -333,7 +386,25 @@ namespace BattleArenaServer
                 //  예제 F(TickLoop) 와 예제 H(Prediction) 양쪽에
                 //  같은 구조가 들어 있습니다.
                 // ═══════════════════════════════════════════════
+                // (1) 아직 걸음 차례가 아니면 넘어간다
+                if (_tick < s.NextStepTick) continue;
 
+                // (2) 이 사람의 줄을 찾는다. 없거나 비었으면 가만히
+                if (!_pending.TryGetValue(s.PlayerId, out Queue<InputCommand>? q)) continue;
+                if (q.Count == 0) continue;
+
+                // (3) 줄에서 딱 하나만 꺼낸다 (while로 다 꺼내면 안됨!)
+                InputCommand cmd = q.Dequeue();
+
+                // (4) 다음 걸음 차례를 예약한다
+                s.NextStepTick = _tick + STEP_TICKS;
+
+                // (5) 좌표를 계산한다 (맵 밖으로 못 나가게)
+                s.X = Math.Clamp(s.X + cmd.Dx, 0, MAP_W - 1);
+                s.Y = Math.Clamp(s.Y + cmd.Dy, 0, MAP_H - 1);
+
+                // (6) 어디까지 반영했는지 적어둔다
+                s.AckSeq = cmd.Seq;
             }
 
             // 나간 사람의 줄 치우기
@@ -372,7 +443,19 @@ namespace BattleArenaServer
             //      클라이언트가 정하면 "내 발밑에 생겼다" 고
             //      주장할 수 있습니다.
             // ═══════════════════════════════════════════════
+            // (1) 이미 있으면 아무것도 안 한다
+            if (_items.Count >= MAX_ITEMS) return;
 
+            // (2) 새 번호를 하나 발급한다
+            int id = ++_nextItemId;
+
+            // (3) 서버가 정한 위치에 아이템 하나 넣기
+            _items[id] = new Item
+            {
+                Id = id,
+                X = _rng.Next(0, MAP_W),
+                Y = _rng.Next(0, MAP_H),
+            };
         }
 
         private async Task CheckPickupsAsync(List<ClientSession> sessions)
@@ -406,7 +489,25 @@ namespace BattleArenaServer
             //      그리고 두 명이 같은 아이템에 닿았을 수 있습니다.
             //      아래 코드가 "먼저 찾은 사람이 가져간다" 로 해결합니다.
             // ═══════════════════════════════════════════════
+            
+            foreach (var session in sessions)
+            {
+                // (가) 아직 게임에 안 들어온 사람은 건너뜀
+                if (session.UdpEndPoint == null) continue;
 
+                foreach (var item in _items.Values)
+                {
+                    // (나) x, y 따로 거리 검사
+                    if (Math.Abs(item.X - session.X) > PICK_RANGE) continue;
+                    if (Math.Abs(item.Y - session.Y) > PICK_RANGE) continue;
+
+                    // 주웠다 일단 목록에만 담는다
+                    taken.Add((session, item));
+
+                    // (다) 한 사람은 한 틱에 하나만
+                    break;
+                }
+            }
 
             // ★ 먼저 찾은 사람이 가져갑니다.
             //   틱 루프가 혼자 돌기 때문에 순서가 확정됩니다.

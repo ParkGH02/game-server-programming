@@ -59,7 +59,8 @@ namespace BattleArenaServer
             //     UDP는 '연결'이라는 개념이 없기 때문입니다
             // ─────────────────────────────────────────
 
-            _socket = null!;   // ← 이 줄을 지우고 직접 만드세요
+            _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            _socket.Bind(new IPEndPoint(IPAddress.Any, UDP_PORT));
 
 
 
@@ -101,10 +102,11 @@ namespace BattleArenaServer
                     //     result.RemoteEndPoint   보낸 사람 주소
                     // ─────────────────────────────────────────
 
-                    await Task.Delay(100);   // ← 이 줄을 지우고 직접 구현하세요
+                    var result = await _socket.ReceiveFromAsync(new ArraySegment<byte>(buffer), 
+                        SocketFlags.None, from);
 
-
-
+                    string msg = Encoding.UTF8.GetString(buffer, 0, result.ReceivedBytes);
+                    HandlePacket(msg, result.RemoteEndPoint);
                 }
                 catch (Exception ex)
                 {
@@ -159,10 +161,8 @@ namespace BattleArenaServer
             //   확인
             //   · 예제 C 6번 메뉴에서 이 동작을 볼 수 있습니다
             // ─────────────────────────────────────────
-
-            // ← 여기에 한 줄 추가하세요
-
-
+            
+            if (seq <= session.LastSeq) return;
 
             // 위치 갱신 (이 부분은 완성되어 있습니다)
             session.LastSeq = seq;
@@ -214,10 +214,34 @@ namespace BattleArenaServer
                 //   참고
                 //     PositionSync 의 BroadcastLoopAsync 가 거의 같습니다
                 // ─────────────────────────────────────────
+                //STATE 문자열 조립
+                var sb = new StringBuilder("STATE");
+                foreach (var s in sessions)
+                {
+                    if (s.UdpEndPoint == null) continue;   // UDP 안 보낸 사람은 건뛰
+                    sb.Append($"|{s.PlayerId},{s.Nickname},{s.X},{s.Y}");
+                }
+                string packet = sb.ToString();
 
+                //보낼 사람이 없으면 건뛰
+                if (packet == "STATE") continue;
 
+                //문자열 byte[] 변환
+                byte[] data = Encoding.UTF8.GetBytes(packet);
 
+                //모두에게 전송
+                foreach (var s in sessions)
+                {
+                    if (s.UdpEndPoint == null) continue;
+                    try
+                    {
+                        await _socket.SendToAsync(new ArraySegment<byte>(data), SocketFlags.None, s.UdpEndPoint);
+                    }
+                    catch
+                    {
 
+                    }
+                }
             }
         }
     }

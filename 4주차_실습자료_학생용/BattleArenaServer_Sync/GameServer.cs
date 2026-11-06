@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace BattleArenaServer
 {
@@ -48,7 +49,7 @@ namespace BattleArenaServer
         // ═══════════════════════════════════════
         // 서버 시작
         // ═══════════════════════════════════════
-        public void Start()
+        public async Task StartAsync()
         {
             PrintBanner();
 
@@ -78,7 +79,7 @@ namespace BattleArenaServer
             while (true)
             {
                 // ★ 동기 Accept — 접속이 올 때까지 멈춤
-                Socket clientSocket = _listenSocket.Accept();
+                Socket clientSocket = await _listenSocket.AcceptAsync();
 
                 int playerId = Interlocked.Increment(ref _nextPlayerId);
 
@@ -94,7 +95,7 @@ namespace BattleArenaServer
                 //
                 // 결과: 두 번째 손님은 영원히 대기
                 //
-                session.Run();
+                _ = session.RunAsync();
 
                 // ↑ 이 줄이 끝나야 아래로 내려옵니다
                 Console.WriteLine($"[세션 종료] ID:{playerId}");
@@ -118,7 +119,7 @@ namespace BattleArenaServer
             foreach (var pair in _sessions)
             {
                 if (pair.Key == exceptPlayerId) continue;
-                pair.Value.Send(packet);
+                _= pair.Value.SendAsync(packet);
             }
         }
 
@@ -137,13 +138,13 @@ namespace BattleArenaServer
         }
 
         // ═══════════════════════════════════════
-        public static void Main()
+        public static async Task Main()
         {
             GameServer server = new GameServer();
 
             try
             {
-                server.Start();
+                await server.StartAsync();
             }
             catch (Exception ex)
             {
