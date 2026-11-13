@@ -109,10 +109,21 @@ namespace BattleArenaServer
                 //   실패하면 MySqlException 이 나고, 아래 catch 가 이유를 알려 줍니다.
                 // ═══════════════════════════════════════
                 // ── 여기에 작성 ──
+                // 1. 연결 열기
+                await using MySqlConnection conn = await OpenAsync();
 
+                // 2. SQL 담기
+                await using var cmd = new MySqlCommand("SELECT VERSION()", conn);
 
-                Console.WriteLine("[DB] TODO 1 이 아직 비어 있습니다. DB 없이 시작합니다.");
-                IsAvailable = false;
+                // 3. 실행
+                object? version = await cmd.ExecuteScalarAsync();
+
+                // 4. 출력
+                Console.WriteLine($"[DB] 연결 성공 — MySQL {version}");
+
+                // 5. 이제부터 로그인 · 저장이 DB 를 씀
+                IsAvailable = true;
+
             }
             catch (MySqlException ex)
             {
