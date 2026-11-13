@@ -88,8 +88,29 @@ namespace BattleArenaServer
             // ═══════════════════════════════════════
             // ── 여기에 작성 ──
 
+            // 1. 연결 열기
+            await using MySqlConnection conn = await Db.OpenAsync();
 
-            return null;      // ← 지우고 작성하세요
+            MySqlCommand cmd = new MySqlCommand(
+                "SELECT id, nickname, best_score, games_played " +
+                "FROM players WHERE nickname = @nick", conn);
+            cmd.Parameters.AddWithValue("@nick", nickname);
+
+            await using (cmd)
+            {
+                await using MySqlDataReader reader = await cmd.ExecuteReaderAsync();
+
+                if (!await reader.ReadAsync())
+                    return null;
+
+                return new PlayerRecord
+                {
+                    Id = reader.GetInt32(0),             // id           INT
+                    Nickname = reader.GetString(1),      // nickname     VARCHAR
+                    BestScore = reader.GetInt32(2),      // best_score   INT
+                    GamesPlayed = reader.GetInt32(3),    // games_played INT
+                };
+            }
         }
 
         // ═══════════════════════════════════════
