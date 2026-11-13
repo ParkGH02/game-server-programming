@@ -60,8 +60,33 @@ namespace BattleArenaServer
             // ═══════════════════════════════════════
             // ── 여기에 작성 ──
 
+            // 1. FindByNicknameAsync 로 찾는다
+            PlayerRecord? player = await FindByNicknameAsync(nickname);
 
-            throw new NotImplementedException("TODO 4 — 로그인 흐름");
+            // 2. 없으면(null) CreateAsync 로 만든다
+            if (player == null)
+            {
+                try
+                {
+                    player = await CreateAsync(nickname);
+                }
+                catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
+                {
+                    // string newNICK = nickname + "_!";
+                    //player = await CreateAsync(newNick);
+                    // ★ 같은 닉네임으로 두 명이 "동시에" 처음 들어온 경우
+                    player = await FindByNicknameAsync(nickname);
+
+                    //   다시 찾아도 없다면 원래 에러를 그대로 올림
+                    if (player == null) throw;
+                }
+            }
+
+            // 3.TouchLoginAsync 로 접속 시각을 기록한다
+            await TouchLoginAsync(player.Id);
+
+            // 4.찾은(또는 만든) PlayerRecord 를 돌려준다
+            return player;
         }
 
         // ═══════════════════════════════════════
