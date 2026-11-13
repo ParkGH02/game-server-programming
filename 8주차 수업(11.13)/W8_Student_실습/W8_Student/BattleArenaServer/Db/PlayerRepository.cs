@@ -135,9 +135,23 @@ namespace BattleArenaServer
             //   잡는 건 TODO 4 에서 합니다. 여기서는 잡지 마세요.
             // ═══════════════════════════════════════
             // ── 여기에 작성 ──
+            // 1. 연결 열기
+            await using MySqlConnection conn = await Db.OpenAsync();
 
+            // 2. SQL 담기 · 빈칸 채우기
+            await using var cmd = new MySqlCommand(
+                "INSERT INTO players (nickname) VALUES (@nick)", conn);
+            cmd.Parameters.AddWithValue("@nick", nickname);
 
-            throw new NotImplementedException("TODO 3 — 새 플레이어 INSERT");
+            // 3. 결과 표가 없으니 ExecuteNonQueryAsync
+            await cmd.ExecuteNonQueryAsync();
+
+            // 4. 새로 만든 플레이어 돌려주기
+            return new PlayerRecord
+            {
+                Id = (int)cmd.LastInsertedId,
+                Nickname = nickname,
+            };
         }
 
         // ═══════════════════════════════════════
