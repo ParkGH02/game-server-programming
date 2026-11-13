@@ -1,0 +1,142 @@
+using System;
+using System.Threading.Tasks;
+using MySqlConnector;
+
+namespace BattleArenaServer
+{
+    /// <summary>
+    /// players 테이블의 한 줄
+    ///
+    /// ★ 테이블 한 줄 = C# 객체 하나
+    ///   칸 이름 best_score → 속성 이름 BestScore
+    /// </summary>
+    public class PlayerRecord
+    {
+        public int    Id          { get; set; }
+        public string Nickname    { get; set; } = "";
+        public int    BestScore   { get; set; }
+        public int    GamesPlayed { get; set; }
+    }
+
+    /// <summary>
+    /// ═══════════════════════════════════════════════
+    ///  players 테이블을 다루는 곳
+    ///
+    ///  "Repository(저장소)" 는 SQL 을 한곳에 모아 두는 클래스입니다.
+    ///  게임 코드(ClientSession, GameLoop)에는 SQL 이 한 줄도 없고,
+    ///  여기 있는 함수만 부릅니다.
+    ///
+    ///    ClientSession      PlayerRepository.LoginAsync("홍길동")
+    ///                                  ↓
+    ///    PlayerRepository   SELECT / INSERT / UPDATE
+    ///                                  ↓
+    ///    MySQL
+    ///
+    ///  SQL 을 고칠 일이 생기면 이 파일만 보면 됩니다.
+    /// ═══════════════════════════════════════════════
+    /// </summary>
+    public static class PlayerRepository
+    {
+        // ═══════════════════════════════════════
+        // 로그인 = 찾기 → 없으면 만들기 → 접속 시각 기록
+        // ═══════════════════════════════════════
+        public static async Task<PlayerRecord> LoginAsync(string nickname)
+        {
+            // ═══════════════════════════════════════
+            // TODO 4 : 로그인 흐름 완성
+            //
+            //   1. FindByNicknameAsync 로 찾는다
+            //   2. 없으면(null) CreateAsync 로 만든다
+            //
+            //      ★ 같은 닉네임으로 두 명이 "동시에" 처음 들어오면?
+            //        둘 다 1번에서 null → 둘 다 INSERT → 한 명은 1062 에러
+            //        UNIQUE 가 막아 준 것이니 당황하지 말고
+            //        1062 를 잡아서 다시 찾으면 됩니다.
+            //
+            //        catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
+            //
+            //   3. TouchLoginAsync 로 접속 시각을 기록한다
+            //   4. 찾은(또는 만든) PlayerRecord 를 돌려준다
+            // ═══════════════════════════════════════
+            // ── 여기에 작성 ──
+
+
+            throw new NotImplementedException("TODO 4 — 로그인 흐름");
+        }
+
+        // ═══════════════════════════════════════
+        // 닉네임으로 찾기 — 없으면 null
+        //
+        //   SQL   SELECT id, nickname, best_score, games_played
+        //         FROM players WHERE nickname = @nick
+        //
+        //   예제 I 5번과 같은 모양입니다.
+        // ═══════════════════════════════════════
+        public static async Task<PlayerRecord?> FindByNicknameAsync(string nickname)
+        {
+            // ═══════════════════════════════════════
+            // TODO 2 : SELECT 한 줄 → PlayerRecord
+            //
+            //   1. 연결 열기             await using var conn = await Db.OpenAsync();
+            //   2. SQL 담기              @nick 빈칸을 쓰세요 (따옴표 없이)
+            //   3. 빈칸 채우기           cmd.Parameters.AddWithValue("@nick", nickname);
+            //   4. ExecuteReaderAsync() → ReadAsync() 가 false 면 return null
+            //   5. reader.GetInt32(0), GetString(1) ... 로 PlayerRecord 를 만들어 돌려주기
+            //
+            //   ★ "... WHERE nickname = '" + nickname + "'" 처럼 붙이면 안 됩니다
+            //     예제 G 7번이 그 구멍을 공격합니다.
+            // ═══════════════════════════════════════
+            // ── 여기에 작성 ──
+
+
+            return null;      // ← 지우고 작성하세요
+        }
+
+        // ═══════════════════════════════════════
+        // 새 플레이어 만들기
+        //
+        //   SQL   INSERT INTO players (nickname) VALUES (@nick)
+        //
+        //   best_score · total_score · games_played 는 DEFAULT 0 이라 안 적어도 됩니다.
+        //   예제 I 6번과 같은 모양입니다.
+        // ═══════════════════════════════════════
+        public static async Task<PlayerRecord> CreateAsync(string nickname)
+        {
+            // ═══════════════════════════════════════
+            // TODO 3 : INSERT → 새 id
+            //
+            //   1. 연결 열기 · SQL 담기 · 빈칸 채우기 (TODO 2 와 같음)
+            //   2. 결과 표가 없으니 ExecuteNonQueryAsync()
+            //   3. 새 id 는 cmd.LastInsertedId  (long 이라서 (int) 로 바꿈)
+            //   4. new PlayerRecord { Id = 새 id, Nickname = nickname } 을 돌려주기
+            //
+            //   같은 닉네임이 이미 있으면 여기서 MySqlException(1062)이 납니다.
+            //   잡는 건 TODO 4 에서 합니다. 여기서는 잡지 마세요.
+            // ═══════════════════════════════════════
+            // ── 여기에 작성 ──
+
+
+            throw new NotImplementedException("TODO 3 — 새 플레이어 INSERT");
+        }
+
+        // ═══════════════════════════════════════
+        // 접속 시각 기록 (완성본 — UPDATE 예시로 읽어 보세요)
+        //
+        //   SQL   UPDATE players SET last_login_at = NOW() WHERE id = @id
+        //
+        //   UPDATE 는 ExecuteNonQueryAsync. 돌려받는 숫자는 "바뀐 줄 수" 입니다.
+        //   WHERE 에 기본키(id)를 쓰니 1 이 나와야 정상입니다.
+        // ═══════════════════════════════════════
+        public static async Task TouchLoginAsync(int playerId)
+        {
+            await using MySqlConnection conn = await Db.OpenAsync();
+            await using var cmd = new MySqlCommand(
+                "UPDATE players SET last_login_at = NOW() WHERE id = @id", conn);
+            cmd.Parameters.AddWithValue("@id", playerId);
+
+            int changed = await cmd.ExecuteNonQueryAsync();
+            if (changed != 1)
+                Console.WriteLine($"[DB] 경고 : 접속 시각 기록이 {changed}줄 바뀌었습니다 (id {playerId})");
+        }
+    }
+}
