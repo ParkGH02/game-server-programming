@@ -427,3 +427,6 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+
+# DB 비밀번호 — 절대 올리지 않음
+dbsettings.json
