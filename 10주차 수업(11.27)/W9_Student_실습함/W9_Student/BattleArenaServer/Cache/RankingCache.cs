@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection.Metadata.Ecma335;
 using System.Threading.Tasks;
 using StackExchange.Redis;
 
@@ -115,8 +116,39 @@ namespace BattleArenaServer
             //     Score    = (int)e.Score
             //     Rank     = i + 1        ← 배열 순서가 곧 순위
             // ═══════════════════════════════════════
-            await Task.CompletedTask;
-            throw new NotImplementedException("TODO 3");
+            SortedSetEntry[] rows = await RedisCache.Db0.SortedSetRangeByRankWithScoresAsync(
+                KEY, 0, n - 1, Order.Descending);
+
+            var list = new List<Entry>();
+            for(int i = 0; i < rows.Length; i++)
+            {
+                list.Add(new Entry
+                {
+                    Rank = i + 1,
+                    Nickname = rows[i].Element.ToString(),
+                    Score = (int)rows[i].Score,
+                });
+            }
+            // [내 코드] IDatabase 를 받아 두고 쓰기 — Redis 를 한 번만 부르니 교수님은 바로 씀
+            //IDatabase db = RedisCache.Db0;
+
+            // 1. 점수 높은 순으로 0 ~ n-1 번째-ZREVRANGE ba:rank:best 0 (n-1) WITHSCORES
+            //SortedSetEntry[] top = await db.SortedSetRangeByRankWithScoresAsync(
+            //    KEY, 0, n - 1, Order.Descending);
+
+            // 2. 배열 → List — 배열 순서가 곧 순위
+            //var list = new List<Entry>();
+            //for (int i = 0; i < top.Length; i++)
+            //{
+            //list.Add(new Entry
+            //{
+            //Rank = i + 1,
+            //Nickname = top[i].Element.ToString(),
+            //Score = (int)top[i].Score,
+            //});
+            //}
+
+            return list;
         }
 
         /// <summary>
