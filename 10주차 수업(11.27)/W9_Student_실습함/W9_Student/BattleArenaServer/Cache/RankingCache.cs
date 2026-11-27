@@ -167,8 +167,19 @@ namespace BattleArenaServer
             //
             //   r 이 null 이면 null, 아니면 (int)r + 1
             // ═══════════════════════════════════════
-            await Task.CompletedTask;
-            throw new NotImplementedException("TODO 4");
+            //[교수님 코드]
+            //long? r = await RedisCache.Db0.SortedSetRankAsync(KEY, nickname, Order.Descending);
+            //return r == null? null : (int)r.Value + 1;
+
+            //[내 코드]
+            // 1. 내 순위 (0부터)-ZREVRANK ba:rank:best 닉네임
+            long? r = await RedisCache.Db0.SortedSetRankAsync(KEY, nickname, Order.Descending);
+
+            // 2. 랭킹에 없으면 null, 있으면 1위부터로
+            if (r == null)
+                return null;
+
+            return (int)r.Value + 1;
         }
 
         /// <summary>랭킹에 몇 명 있나</summary>
