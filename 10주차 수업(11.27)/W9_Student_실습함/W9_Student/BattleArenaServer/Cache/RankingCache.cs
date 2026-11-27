@@ -78,8 +78,26 @@ namespace BattleArenaServer
             //
             //   now == null : 랭킹에 처음 들어오는 사람 → 점수가 0 이어도 넣습니다
             // ═══════════════════════════════════════
-            await Task.CompletedTask;
-            throw new NotImplementedException("TODO 2");
+            // [교수님 방식] IDatabase 를 한 번 받아 두고 재사용
+            //   IDatabase db = RedisCache.Db0;
+            //   double? now = await db.SortedSetScoreAsync(KEY, nickname);
+            //   if (now == null || score > now.Value) { await db.SortedSetAddAsync(KEY, nickname, score); return true; }
+            //   return false;
+
+
+            // 1. 지금 점수 읽기 — ZSCORE ba:rank:best 닉네임
+            double? now = await RedisCache.Db0.SortedSetScoreAsync(KEY, nickname);
+
+            // 2. 더 클 때만 넣기 — ZADD ba:rank:best 점수 닉네임
+            //    now == null : 랭킹에 처음 들어오는 사람 → 0점이어도 넣습니다
+            if (now == null || score > now.Value)
+            {
+                await RedisCache.Db0.SortedSetAddAsync(KEY, nickname, score);
+                return true;
+            }
+
+            // 3. 기존 최고 점수가 더 높음 → 그대로
+            return false;
         }
 
         /// <summary>TOP N — 점수 높은 순</summary>
