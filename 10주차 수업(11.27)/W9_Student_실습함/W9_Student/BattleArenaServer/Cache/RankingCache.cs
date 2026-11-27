@@ -206,7 +206,51 @@ namespace BattleArenaServer
             //   ★ 한 명씩 10만 번 보내면 왕복이 10만 번입니다.
             //     묶어서 보내면 ZADD 한 번에 1000명 — 왕복이 100번으로 줄어듭니다.
             // ═══════════════════════════════════════
-            throw new NotImplementedException("TODO 5");
+
+            //[내 코드]
+            const int BATCH = 1000; // 한 번에 보낼 사람 수
+            IDatabase db = RedisCache.Db0; // Redis를 여러 번 부르니 한 번 받아 둠
+
+            // 1. 키 지우기-DEL ba:rank:best
+            await db.KeyDeleteAsync(KEY);
+
+            // 2. 1000명씩 묶어서 넣기-ZADD ba:rank:best 점수 닉 점수 닉 ...
+            var batch = new List<SortedSetEntry>(BATCH);
+            foreach (RankingRepository.ScoreRow row in rows)
+            {
+                batch.Add(new SortedSetEntry(row.Nickname, row.BestScore));
+
+                if (batch.Count == BATCH)
+                {
+                    await db.SortedSetAddAsync(KEY, batch.ToArray());
+                    batch.Clear();
+                }
+            }
+
+            // 3. 1000명이 안 되는 나머지
+            if (batch.Count > 0)
+                await db.SortedSetAddAsync(KEY, batch.ToArray());
+
+            return rows.Count;
+
+            //[교수님 코드]
+            //IDatabase db = RedisCache.Db0;
+            //await db.KeyDeleteAsync(KEY);
+
+            //var batch = new List<SortedSetEntry>(1000);
+            //foreach (var row in rows)
+            //{
+                //batch.Add(new SortedSetEntry(row.Nickname, row.BestScore));
+                //if(batch.Count >= 1000)
+                    //{
+                        //await db.SortedSetAddAsync(KEY, batch.ToArray());
+                        //batch.Clear();
+                    //}
+                //}
+            //if (batch.Count > 0)
+                //await db.SortedSetAddAsync(KEY, batch.ToArray());
+
+            //return rows.Count;
         }
 
         /// <summary>
