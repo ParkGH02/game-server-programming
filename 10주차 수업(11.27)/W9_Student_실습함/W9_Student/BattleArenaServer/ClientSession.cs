@@ -284,8 +284,16 @@ namespace BattleArenaServer
                 //   int? rank = await RankingCache.RankOfAsync(nickname);
                 //   rank 가 있으면 " · 전체 N위", 없으면 ""
                 // ═══════════════════════════════════════
-                await Task.CompletedTask;
-                throw new NotImplementedException("TODO 7");
+
+                //[내 코드]
+                // 내 순위—랭킹에 없으면 null
+                int? rank = await RankingCache.RankOfAsync(nickname);
+
+                // 있으면 " · 전체 N위", 없으면 빈 문자열
+                return rank == null ? "" : $" · 전체 {rank}위";
+
+                //[교수님 코드]
+                //나랑 똑같았음
             }
             catch (Exception)
             {
