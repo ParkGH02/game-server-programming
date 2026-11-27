@@ -156,8 +156,61 @@ namespace BattleArenaServer
                 //          ChatEchoPacket { Nickname = "랭킹", Message = "전체 3위 (최고 40점 · 새 기록!)" }
                 //   마지막에 서버 로그 : "[랭킹] 3판 반영 — 홍길동 2위 · 김철수 5위"
                 // ═══════════════════════════════════════
-                await Task.CompletedTask;
-                throw new NotImplementedException("TODO 6");
+
+                //[내 코드]
+                var parts = new System.Collections.Generic.List<string>(); // 서버 로그용
+
+                foreach (MatchEntry e in m.Entries)
+                {
+                    // 손님(DB id 0)은 DB에 없으니 랭킹에도 없음
+                    if (e.PlayerId == 0) continue;
+
+                    // 1. 최고 점수 갱신 — 더 클 때만
+                    bool newBest = await RankingCache.UpdateBestAsync(e.Nickname, e.Score);
+
+                    // 2. 전체 순위
+                    int? rank = await RankingCache.RankOfAsync(e.Nickname);
+
+                    // 최고 점수 — 메시지에 보여 주려고 Redis 에서 읽음
+                    double? best = await RedisCache.Db0.SortedSetScoreAsync(RankingCache.KEY, e.Nickname);
+
+                    // 3. 접속 중이면 본인에게 알려주기
+                    ClientSession? s = GameServer.Instance.FindSessionByDbId(e.PlayerId);
+                    if (s != null)
+                    {
+                        await s.SendAsync(new ChatEchoPacket
+                        {
+                            Nickname = "랭킹",
+                            Message = $"전체 {rank}위 (최고 {best}점{(newBest ? " · 새 기록!" : "")})",
+                        });
+                    }
+
+                    parts.Add($"{e.Nickname} {rank}위");
+                }
+
+                // 4. 서버 로그 — "[랭킹] 3판 반영 — 홍길동 2위 · 김철수 5위"
+                Console.WriteLine($"[랭킹] {m.RoundNo}판 반영 — {string.Join(" · ", parts)}");
+
+
+                //[교수님 코드]
+                //foreach (MatchEntry e in m.Entries)
+                //{
+                    //if (e.PlayerId == 0) continue;
+
+                    //bool newBest = await RankingCache.UpdateBestAsync(e.Nickname, e.Score);
+                    //int? rank = await RankingCache.RankOfAsync(e.Nickname);
+                    //double? best = await RedisCache.Db0.SortedSetScoreAsync(RankingCache.KEY, e.Nickname);
+
+                    //ClientSession? s = GameServer.Instance.FindSessionByDbId(e.PlayerId);
+                    //if (s != null)
+                    //{
+                        //_ = s.SendAsync(new ChatEchoPacket
+                        //{
+                            //Nickname = "랭킹",
+                            //Message = $"전체 {rank}위 (최고 {best}점,
+                        //});
+                    //}
+                //}
             }
             catch (NotImplementedException ex)
             {
