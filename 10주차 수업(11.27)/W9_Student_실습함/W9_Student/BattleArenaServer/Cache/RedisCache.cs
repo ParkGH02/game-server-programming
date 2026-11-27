@@ -65,8 +65,34 @@ namespace BattleArenaServer
                 //                        뒤에서 계속 다시 붙으려고 합니다.
                 //                        그래서 IsConnected 로 붙었는지 확인합니다.
                 // ═══════════════════════════════════════
-                await Task.CompletedTask;
-                throw new NotImplementedException("TODO 1");
+                
+                // 1. 연결 — 못 붙어도 예외 없이 돌아옴
+                var mux = await ConnectionMultiplexer.ConnectAsync(
+                    $"{config},connectTimeout=3000,abortConnect=false");
+
+                // 못 붙었어도 mux 를 버리지 않음
+                //   뒤에서 계속 다시 붙으려고 하다가, Redis 가 켜지면 알아서 붙고
+                //   Reconnected 이벤트로 랭킹을 다시 채움
+                HookEvents(mux);
+                _mux = mux;
+
+                if (!mux.IsConnected)
+                {
+                    Console.ForegroundColor = ConsoleColor.Yellow;
+                    Console.WriteLine($"[Redis] 연결 실패 — {config} 에 Redis 가 켜져 있는지 확인하세요");
+                    Console.WriteLine("        켜지면 자동으로 다시 붙습니다. 그동안 랭킹은 MySQL 에서 읽습니다.");
+                    Console.ResetColor();
+                    return true;
+                }
+
+                // 2. 왕복 시간 재기
+                TimeSpan ping = await mux.GetDatabase().PingAsync();
+
+                // 3. 출력
+                Console.ForegroundColor = ConsoleColor.Green;
+                Console.WriteLine($"[Redis] 연결 성공 — PING {ping.TotalMilliseconds:0.0}ms");
+                Console.ResetColor();
+                return true;
             }
             catch (NotImplementedException)
             {
