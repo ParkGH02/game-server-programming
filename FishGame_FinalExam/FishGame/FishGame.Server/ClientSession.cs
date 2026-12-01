@@ -33,6 +33,10 @@ namespace FishGame.Server
                     await HandlePacketAsync(json);
                 }
             }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
+            {
+                // 클라 창을 그냥 닫는 등 갑자기 끊긴 경우. 정상 퇴장으로 봄
+            }
             catch (Exception ex)
             {
                 Console.WriteLine($"[오류] 세션 {Id} : {ex.Message}");
