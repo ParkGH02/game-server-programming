@@ -5,13 +5,15 @@ using System.Linq;
 namespace FishGame.Server
 {
     // 방 1개
-    // 하는 일: 사람 넣기, 빼기 -> 방 사람들에게 알리기
+    // 하는 일: 사람 넣기, 빼기 -> 방 사람들에게 알리기 -> 판 끝나면 결과 보내고 비우기
     // 사람 목록은 Matchmaker의 lock 안에서만 바뀜
     public class Room
     {
         public const int MAX_PLAYERS = 10;
+        public const int BOARD_SIZE = 5;   // 끝날 때 보여 줄 등수
 
         public int Id { get; }
+        public GameLoop Loop { get; }
 
         private readonly List<ClientSession> _members = new();
 
@@ -21,9 +23,10 @@ namespace FishGame.Server
         public Room(int id)
         {
             Id = id;
+            Loop = new GameLoop(this);
         }
 
-        // 새 방에 처음 모인 사람들: 다 넣은 뒤 각자에게 MATCHED
+        // 새 방에 처음 모인 사람들: 다 넣고 -> MATCHED -> GAME_START -> 틱 시작
         public void AddFirstMembers(List<ClientSession> sessions)
         {
             foreach (ClientSession s in sessions)
@@ -33,11 +36,13 @@ namespace FishGame.Server
             }
 
             Broadcast(MakeMatched());
+            Broadcast(Loop.MakeStartPacket());
+            Loop.Start();
 
             Console.WriteLine($"[방] {Id}번 방 생성 : {MemberNames()} | {Count}명");
         }
 
-        // 나중에 들어온 사람: 원래 있던 사람들에게 ROOM_JOIN -> 넣고 -> 본인에게 MATCHED
+        // 나중에 들어온 사람: 원래 있던 사람들에게 ROOM_JOIN -> 넣고 -> 본인에게 MATCHED, GAME_START
         public void Join(ClientSession session)
         {
             Broadcast(new RoomMemberPacket
@@ -51,6 +56,7 @@ namespace FishGame.Server
             session.Room = this;
 
             _ = session.SendAsync(MakeMatched());
+            _ = session.SendAsync(Loop.MakeStartPacket());
 
             Console.WriteLine($"[방] {Id}번 방 입장 : {session.Nickname} | {Count}명");
         }
@@ -69,6 +75,48 @@ namespace FishGame.Server
             });
 
             Console.WriteLine($"[방] {Id}번 방 퇴장 : {session.Nickname} | {Count}명");
+        }
+
+        // 빈 방 정리: 틱만 멈춤
+        public void Close()
+        {
+            Loop.Stop();
+        }
+
+        // 판 끝: 순위 -> GAME_END -> 모두 방에서 빼기 (다시 M 가능)
+        public void End(EndReason reason)
+        {
+            Loop.Stop();
+
+            // 1. 순위
+            // TODO: 6단계에서 점수 높은 순으로 정렬. 지금은 모두 0점이라 들어온 순서
+            List<ClientSession> ranked = _members.ToList();
+
+            // 2. 1~5등 표 "순위,닉네임,점수|..."
+            var lines = new List<string>();
+            for (int i = 0; i < ranked.Count && i < BOARD_SIZE; i++)
+            {
+                lines.Add($"{i + 1},{ranked[i].Nickname},0");
+            }
+
+            string winner = ranked.Count > 0 ? ranked[0].Nickname : "";
+
+            Broadcast(new GameEndPacket
+            {
+                Reason = reason,
+                Winner = winner,
+                Score = 0,
+                Board = string.Join("|", lines),
+            });
+
+            // 3. 모두 빼기
+            foreach (ClientSession s in _members)
+            {
+                s.Room = null;
+            }
+            _members.Clear();
+
+            Console.WriteLine($"[판] {Id}번 방 끝 ({reason}) | 1등 {winner}");
         }
 
         // 방 사람 전체에게 보내기

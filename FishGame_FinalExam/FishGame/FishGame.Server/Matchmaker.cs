@@ -6,6 +6,7 @@ namespace FishGame.Server
 {
     // 매칭 담당 (서버에 하나)
     // 흐름: M 요청 -> 자리 남은 방 있으면 그 방으로 -> 없으면 대기열 -> MIN_PLAYERS 모이면 새 방
+    // 방이 없어지는 경우: 다 나가서 빈 방 (Remove) / 판 끝 (EndRoom)
     // 대기열과 방 목록은 여러 세션이 동시에 건드려서 lock으로 감쌈
     public class Matchmaker
     {
@@ -79,9 +80,23 @@ namespace FishGame.Server
 
                 if (room.Count == 0)
                 {
+                    room.Close();
                     _rooms.Remove(room.Id);
                     Console.WriteLine($"[방] {room.Id}번 방 삭제 (빈 방) | 방 {_rooms.Count}개");
                 }
+            }
+        }
+
+        // 판 끝 (GameLoop가 부름): 방 목록에서 빼고 -> 결과 보내고 비우기
+        public void EndRoom(Room room, EndReason reason)
+        {
+            lock (_lock)
+            {
+                // 그사이 다 나가서 이미 지워진 방이면 할 일 없음
+                if (!_rooms.Remove(room.Id)) return;
+
+                room.End(reason);
+                Console.WriteLine($"[방] {room.Id}번 방 닫음 | 방 {_rooms.Count}개");
             }
         }
 
