@@ -7,13 +7,17 @@ using Newtonsoft.Json;
 namespace FishGame.TestClient
 {
     // 콘솔 테스트 클라이언트
-    // 1단계: 서버 접속 + 받은 패킷 출력 + 키 눌러서 패킷 보내 보기
+    // 흐름: 접속 -> 로그인 입력 -> 받은 패킷 출력 + 키 눌러서 패킷 보내기
     internal class Program
     {
         private const string SERVER_IP = "127.0.0.1";
         private const int SERVER_PORT = 7777;
 
         private static Socket _socket = null!;
+
+        // 로그인 성공하면 서버가 알려 준 내 정보
+        private static int _myId = 0;
+        private static string _myNickname = "";
 
         static async Task Main(string[] args)
         {
@@ -33,8 +37,16 @@ namespace FishGame.TestClient
             // 2. 받기는 따로 돌림
             _ = ReceiveLoopAsync();
 
-            // 3. 키 입력
-            Console.WriteLine("M : 매칭 요청 보내기 / Q : 종료");
+            // 3. 로그인
+            Console.Write("아이디 : ");
+            string id = Console.ReadLine() ?? "";
+            Console.Write("비밀번호 : ");
+            string pw = Console.ReadLine() ?? "";
+
+            await PacketHelper.SendAsync(_socket, new LoginPacket { LoginId = id, Password = pw });
+
+            // 4. 키 입력
+            Console.WriteLine("M : 매칭 요청 / L : 로그인 다시 보내기 / Q : 종료");
             while (true)
             {
                 ConsoleKey key = Console.ReadKey(true).Key;
@@ -46,9 +58,14 @@ namespace FishGame.TestClient
                     await PacketHelper.SendAsync(_socket, new PacketBase { Type = PacketType.MATCH_REQ });
                     Console.WriteLine("[보냄] MATCH_REQ");
                 }
+                else if (key == ConsoleKey.L)
+                {
+                    await PacketHelper.SendAsync(_socket, new LoginPacket { LoginId = id, Password = pw });
+                    Console.WriteLine("[보냄] LOGIN (다시)");
+                }
             }
 
-            // 4. 종료: 종료 신호 보내고 닫기
+            // 5. 종료: 종료 신호 보내고 닫기
             _socket.Shutdown(SocketShutdown.Both);
             _socket.Close();
         }
@@ -62,8 +79,7 @@ namespace FishGame.TestClient
                     string? json = await PacketHelper.ReceiveAsync(_socket);
                     if (json == null) break;
 
-                    PacketBase? head = JsonConvert.DeserializeObject<PacketBase>(json);
-                    Console.WriteLine($"[받음] Type {head?.Type} : {json}");
+                    HandlePacket(json);
                 }
             }
             catch (Exception ex)
@@ -72,6 +88,34 @@ namespace FishGame.TestClient
             }
 
             Console.WriteLine("[클라] 서버와 연결이 끊겼습니다.");
+        }
+
+        // 받은 패킷 종류별로 출력
+        private static void HandlePacket(string json)
+        {
+            PacketBase? head = JsonConvert.DeserializeObject<PacketBase>(json);
+            int type = head?.Type ?? 0;
+
+            switch (type)
+            {
+                case PacketType.LOGIN_RES:
+                    LoginResPacket? res = JsonConvert.DeserializeObject<LoginResPacket>(json);
+                    if (res != null && res.Result)
+                    {
+                        _myId = res.PlayerId;
+                        _myNickname = res.Nickname ?? "";
+                        Console.WriteLine($"[로그인] 성공 : {_myNickname} (내 번호 {_myId})");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[로그인] 실패 : {res?.Code}");
+                    }
+                    break;
+
+                default:
+                    Console.WriteLine($"[받음] Type {type} : {json}");
+                    break;
+            }
         }
     }
 }
