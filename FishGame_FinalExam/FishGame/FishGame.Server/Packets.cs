@@ -43,10 +43,57 @@
         public const int HISTORY = 50;      // 방금 끝난 판 1개
     }
 
+    // 응답 결과
+    public enum ResultCode
+    {
+        Ok = 0,
+
+        WrongIdOrPassword = 10,
+        IdAlreadyExists = 11,
+        AlreadyLoggedIn = 12,
+
+        NicknameTaken = 20,
+        NicknameInvalid = 21,   // 비었거나 너무 김
+        NicknameRequired = 22,
+
+        AlreadyMatching = 30,
+        TargetOffline = 31,
+        TargetNotInGame = 32,
+        RoomFull = 33,
+
+        DbUnavailable = 90,
+        Unknown = 99,
+    }
+
     // 모든 패킷의 공통 부분. 받을 때 Type만 먼저 읽어서 종류를 고름
     public class PacketBase
     {
         public int Type { get; set; }
+    }
+
+    // 모든 응답의 공통 부분
+    public class ResponsePacket : PacketBase
+    {
+        public bool Result { get; set; }
+        public ResultCode Code { get; set; }
+    }
+
+    // ---------- 클라 -> 서버 ----------
+
+    public class LoginPacket : PacketBase
+    {
+        public LoginPacket() { Type = PacketType.LOGIN; }
+        public string LoginId { get; set; } = "";
+        public string Password { get; set; } = "";
+    }
+
+    // ---------- 서버 -> 클라 ----------
+
+    public class LoginResPacket : ResponsePacket
+    {
+        public LoginResPacket() { Type = PacketType.LOGIN_RES; }
+        public int PlayerId { get; set; }
+        public string? Nickname { get; set; }   // null이면 닉네임 아직 없음
     }
 
     // 나머지 패킷 클래스는 그 기능을 만드는 단계에서 추가
