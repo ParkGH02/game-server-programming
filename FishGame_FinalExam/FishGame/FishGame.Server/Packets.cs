@@ -78,7 +78,7 @@
         public ResultCode Code { get; set; }
     }
 
-    // ---------- 클라 -> 서버 ----------
+    // 클라 -> 서버
 
     public class LoginPacket : PacketBase
     {
@@ -87,13 +87,28 @@
         public string Password { get; set; } = "";
     }
 
-    // ---------- 서버 -> 클라 ----------
+    // 서버 -> 클라
 
     public class LoginResPacket : ResponsePacket
     {
         public LoginResPacket() { Type = PacketType.LOGIN_RES; }
         public int PlayerId { get; set; }
         public string? Nickname { get; set; }   // null이면 닉네임 아직 없음
+    }
+
+    // 방에 들어감 (나 포함 방 사람 전체)
+    public class MatchedPacket : PacketBase
+    {
+        public MatchedPacket() { Type = PacketType.MATCHED; }
+        public int RoomId { get; set; }
+        public string Members { get; set; } = "";   // "id,닉네임|id,닉네임|..."
+    }
+
+    // 다른 사람이 방에 들어옴 / 나감. Type은 보낼 때 ROOM_JOIN 또는 ROOM_LEAVE로 정함
+    public class RoomMemberPacket : PacketBase
+    {
+        public int PlayerId { get; set; }
+        public string Nickname { get; set; } = "";
     }
 
     // 나머지 패킷 클래스는 그 기능을 만드는 단계에서 추가
