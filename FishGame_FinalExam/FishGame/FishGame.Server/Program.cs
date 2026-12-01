@@ -1,10 +1,16 @@
-﻿namespace FishGame.Server
+﻿using System;
+using System.Threading.Tasks;
+
+namespace FishGame.Server
 {
     internal class Program
     {
-        static void Main(string[] args)
+        static async Task Main(string[] args)
         {
-            Console.WriteLine("Hello, World!");
+            Console.WriteLine("=== FishGame Server ===");
+
+            var server = new GameServer();
+            await server.StartAsync();
         }
     }
 }
