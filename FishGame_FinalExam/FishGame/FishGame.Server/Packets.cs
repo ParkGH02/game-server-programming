@@ -65,6 +65,13 @@
         Unknown = 99,
     }
 
+    // 판이 끝난 이유
+    public enum EndReason
+    {
+        TimeOver = 0,
+        ScoreReached = 1,   // 목표 점수 도달 (6단계)
+    }
+
     // 모든 패킷의 공통 부분. 받을 때 Type만 먼저 읽어서 종류를 고름
     public class PacketBase
     {
@@ -109,6 +116,24 @@
     {
         public int PlayerId { get; set; }
         public string Nickname { get; set; } = "";
+    }
+
+    // 판 시작 안내. 진행 중에 들어온 사람은 Wait 0, Remain은 남은 시간
+    public class GameStartPacket : PacketBase
+    {
+        public GameStartPacket() { Type = PacketType.GAME_START; }
+        public int Wait { get; set; }     // 시작까지 남은 초
+        public int Remain { get; set; }   // 판 끝까지 남은 초 (시작 뒤부터 셈)
+    }
+
+    // 판 끝
+    public class GameEndPacket : PacketBase
+    {
+        public GameEndPacket() { Type = PacketType.GAME_END; }
+        public EndReason Reason { get; set; }
+        public string Winner { get; set; } = "";   // 1등 닉네임
+        public int Score { get; set; }             // 1등 점수
+        public string Board { get; set; } = "";    // "순위,닉네임,점수|..." 5등까지
     }
 
     // 나머지 패킷 클래스는 그 기능을 만드는 단계에서 추가
