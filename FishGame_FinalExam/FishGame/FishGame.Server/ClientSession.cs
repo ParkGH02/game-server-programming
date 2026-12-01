@@ -12,6 +12,11 @@ namespace FishGame.Server
     {
         public int Id { get; }
 
+        // 로그인 정보 (로그인 전에는 비어 있음)
+        public bool IsLoggedIn { get; private set; }
+        public string LoginId { get; private set; } = "";
+        public string Nickname { get; private set; } = "";
+
         private readonly Socket _socket;
         private int _closed = 0;   // 1이면 이미 끊음
 
@@ -63,16 +68,57 @@ namespace FishGame.Server
 
             int type = head?.Type ?? 0;
 
+            // 로그인 전에는 로그인 패킷만 받음
+            if (!IsLoggedIn && type != PacketType.LOGIN)
+            {
+                Console.WriteLine($"[경고] 세션 {Id} : 로그인 전 패킷 무시 (Type {type})");
+                return;
+            }
+
             switch (type)
             {
-                // 다음 단계부터 여기에 패킷별 처리 추가
+                case PacketType.LOGIN:
+                    await HandleLoginAsync(json);
+                    break;
 
                 default:
                     Console.WriteLine($"[수신] 세션 {Id} : Type {type} (아직 처리 안 함)");
                     break;
             }
+        }
 
-            await Task.CompletedTask;
+        // 로그인 (지금은 가짜: 아이디만 있으면 통과, DB는 9단계에서)
+        private async Task HandleLoginAsync(string json)
+        {
+            LoginPacket? req = JsonConvert.DeserializeObject<LoginPacket>(json);
+            var res = new LoginResPacket();
+
+            // 1. 검사
+            if (IsLoggedIn)
+            {
+                res.Code = ResultCode.AlreadyLoggedIn;
+            }
+            else if (req == null || req.LoginId.Trim().Length == 0)
+            {
+                res.Code = ResultCode.WrongIdOrPassword;
+            }
+            else
+            {
+                // 2. 통과 -> 로그인 상태로
+                IsLoggedIn = true;
+                LoginId = req.LoginId.Trim();
+                Nickname = LoginId;   // 닉네임 설정은 9단계에서. 지금은 아이디를 그대로 씀
+
+                res.Result = true;
+                res.Code = ResultCode.Ok;
+                res.PlayerId = Id;
+                res.Nickname = Nickname;
+
+                Console.WriteLine($"[로그인] 세션 {Id} : {Nickname}");
+            }
+
+            // 3. 응답
+            await SendAsync(res);
         }
 
         public async Task SendAsync(object packet)
@@ -102,7 +148,9 @@ namespace FishGame.Server
             _socket.Close();
 
             GameServer.Instance.RemoveSession(Id);
-            Console.WriteLine($"[퇴장] 세션 {Id} | 현재 {GameServer.Instance.SessionCount}명");
+
+            string who = IsLoggedIn ? Nickname : "로그인 전";
+            Console.WriteLine($"[퇴장] 세션 {Id} ({who}) | 현재 {GameServer.Instance.SessionCount}명");
         }
     }
 }
