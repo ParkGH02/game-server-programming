@@ -15,6 +15,8 @@ namespace FishGame.Server
 
         public static GameServer Instance { get; private set; } = null!;
 
+        public Matchmaker Matchmaker { get; } = new();
+
         private Socket _listenSocket = null!;
         private readonly ConcurrentDictionary<int, ClientSession> _sessions = new();
         private int _nextSessionId = 0;

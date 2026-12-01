@@ -17,8 +17,13 @@ namespace FishGame.Server
         public string LoginId { get; private set; } = "";
         public string Nickname { get; private set; } = "";
 
+        // 들어가 있는 방 (없으면 null). Room이 넣고 뺌
+        public Room? Room { get; set; }
+
         private readonly Socket _socket;
         private int _closed = 0;   // 1이면 이미 끊음
+
+        public bool IsClosed => _closed == 1;
 
         public ClientSession(int id, Socket socket)
         {
@@ -81,6 +86,10 @@ namespace FishGame.Server
                     await HandleLoginAsync(json);
                     break;
 
+                case PacketType.MATCH_REQ:
+                    GameServer.Instance.Matchmaker.Request(this);
+                    break;
+
                 default:
                     Console.WriteLine($"[수신] 세션 {Id} : Type {type} (아직 처리 안 함)");
                     break;
@@ -123,7 +132,7 @@ namespace FishGame.Server
 
         public async Task SendAsync(object packet)
         {
-            if (_closed == 1) return;
+            if (IsClosed) return;
 
             try
             {
@@ -147,6 +156,8 @@ namespace FishGame.Server
             catch { }   // 이미 끊긴 소켓이면 예외가 나는데 무시
             _socket.Close();
 
+            // 대기열이나 방에 있었으면 빼기
+            GameServer.Instance.Matchmaker.Remove(this);
             GameServer.Instance.RemoveSession(Id);
 
             string who = IsLoggedIn ? Nickname : "로그인 전";

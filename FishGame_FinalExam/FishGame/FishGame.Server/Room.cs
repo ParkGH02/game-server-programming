@@ -1,0 +1,98 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace FishGame.Server
+{
+    // 방 1개
+    // 하는 일: 사람 넣기, 빼기 -> 방 사람들에게 알리기
+    // 사람 목록은 Matchmaker의 lock 안에서만 바뀜
+    public class Room
+    {
+        public const int MAX_PLAYERS = 10;
+
+        public int Id { get; }
+
+        private readonly List<ClientSession> _members = new();
+
+        public int Count => _members.Count;
+        public bool IsFull => _members.Count >= MAX_PLAYERS;
+
+        public Room(int id)
+        {
+            Id = id;
+        }
+
+        // 새 방에 처음 모인 사람들: 다 넣은 뒤 각자에게 MATCHED
+        public void AddFirstMembers(List<ClientSession> sessions)
+        {
+            foreach (ClientSession s in sessions)
+            {
+                _members.Add(s);
+                s.Room = this;
+            }
+
+            Broadcast(MakeMatched());
+
+            Console.WriteLine($"[방] {Id}번 방 생성 : {MemberNames()} | {Count}명");
+        }
+
+        // 나중에 들어온 사람: 원래 있던 사람들에게 ROOM_JOIN -> 넣고 -> 본인에게 MATCHED
+        public void Join(ClientSession session)
+        {
+            Broadcast(new RoomMemberPacket
+            {
+                Type = PacketType.ROOM_JOIN,
+                PlayerId = session.Id,
+                Nickname = session.Nickname,
+            });
+
+            _members.Add(session);
+            session.Room = this;
+
+            _ = session.SendAsync(MakeMatched());
+
+            Console.WriteLine($"[방] {Id}번 방 입장 : {session.Nickname} | {Count}명");
+        }
+
+        // 나감: 빼고 -> 남은 사람들에게 ROOM_LEAVE
+        public void Leave(ClientSession session)
+        {
+            if (!_members.Remove(session)) return;
+            session.Room = null;
+
+            Broadcast(new RoomMemberPacket
+            {
+                Type = PacketType.ROOM_LEAVE,
+                PlayerId = session.Id,
+                Nickname = session.Nickname,
+            });
+
+            Console.WriteLine($"[방] {Id}번 방 퇴장 : {session.Nickname} | {Count}명");
+        }
+
+        // 방 사람 전체에게 보내기
+        // 보내다가 끊기면 목록이 바뀔 수 있어서 복사본으로 돎
+        public void Broadcast(object packet)
+        {
+            foreach (ClientSession s in _members.ToList())
+            {
+                _ = s.SendAsync(packet);
+            }
+        }
+
+        private MatchedPacket MakeMatched()
+        {
+            return new MatchedPacket
+            {
+                RoomId = Id,
+                Members = string.Join("|", _members.Select(m => $"{m.Id},{m.Nickname}")),
+            };
+        }
+
+        private string MemberNames()
+        {
+            return string.Join(", ", _members.Select(m => m.Nickname));
+        }
+    }
+}
