@@ -19,6 +19,9 @@ namespace FishGame.TestClient
         private static int _myId = 0;
         private static string _myNickname = "";
 
+        // 들어가 있는 방 번호 (0이면 방 없음)
+        private static int _myRoomId = 0;
+
         static async Task Main(string[] args)
         {
             // 1. 접속
@@ -112,10 +115,57 @@ namespace FishGame.TestClient
                     }
                     break;
 
+                case PacketType.MATCH_RES:
+                    ResponsePacket? matchRes = JsonConvert.DeserializeObject<ResponsePacket>(json);
+                    if (matchRes != null && matchRes.Result)
+                    {
+                        Console.WriteLine("[매칭] 요청 접수 : 사람 기다리는 중...");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[매칭] 실패 : {matchRes?.Code}");
+                    }
+                    break;
+
+                case PacketType.MATCHED:
+                    MatchedPacket? matched = JsonConvert.DeserializeObject<MatchedPacket>(json);
+                    if (matched == null) break;
+
+                    _myRoomId = matched.RoomId;
+                    Console.WriteLine($"[방] {matched.RoomId}번 방 입장 : {MemberText(matched.Members)}");
+                    break;
+
+                case PacketType.ROOM_JOIN:
+                    RoomMemberPacket? joined = JsonConvert.DeserializeObject<RoomMemberPacket>(json);
+                    Console.WriteLine($"[방] {joined?.Nickname} 들어옴 (번호 {joined?.PlayerId})");
+                    break;
+
+                case PacketType.ROOM_LEAVE:
+                    RoomMemberPacket? left = JsonConvert.DeserializeObject<RoomMemberPacket>(json);
+                    Console.WriteLine($"[방] {left?.Nickname} 나감 (번호 {left?.PlayerId})");
+                    break;
+
                 default:
                     Console.WriteLine($"[받음] Type {type} : {json}");
                     break;
             }
+        }
+
+        // "1,fish1|2,fish2" -> "fish1(1), fish2(2)"
+        private static string MemberText(string members)
+        {
+            string text = "";
+
+            foreach (string one in members.Split('|'))
+            {
+                string[] parts = one.Split(',');
+                if (parts.Length < 2) continue;
+
+                if (text.Length > 0) text += ", ";
+                text += $"{parts[1]}({parts[0]})";
+            }
+
+            return text;
         }
     }
 }
