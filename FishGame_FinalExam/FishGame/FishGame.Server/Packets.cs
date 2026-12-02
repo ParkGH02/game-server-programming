@@ -136,5 +136,13 @@
         public string Board { get; set; } = "";    // "순위,닉네임,점수|..." 5등까지
     }
 
+    // UDP 메시지 이름. UDP는 JSON 대신 | 로 나눈 문자열
+    public static class UdpPacket
+    {
+        public const string HELLO = "HELLO";   // 클라 -> 서버 HELLO|id (내 UDP 주소 등록)
+        public const string MOVE = "MOVE";     // 클라 -> 서버 MOVE|id|seq|dx|dy (dx, dy는 -1, 0, 1)
+        public const string STATE = "STATE";   // 서버 -> 클라 STATE|AckSeq|id,x,y,점수|... (판에 있는 사람 전체)
+    }
+
     // 나머지 패킷 클래스는 그 기능을 만드는 단계에서 추가
 }
