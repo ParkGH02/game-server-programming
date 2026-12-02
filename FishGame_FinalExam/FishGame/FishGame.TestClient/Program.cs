@@ -145,6 +145,30 @@ namespace FishGame.TestClient
                     Console.WriteLine($"[방] {left?.Nickname} 나감 (번호 {left?.PlayerId})");
                     break;
 
+                case PacketType.GAME_START:
+                    GameStartPacket? start = JsonConvert.DeserializeObject<GameStartPacket>(json);
+                    if (start == null) break;
+
+                    if (start.Wait > 0)
+                    {
+                        Console.WriteLine($"[판] {start.Wait}초 뒤 시작 | 제한 {start.Remain}초");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[판] 진행 중에 들어옴 | 남은 시간 {start.Remain}초");
+                    }
+                    break;
+
+                case PacketType.GAME_END:
+                    GameEndPacket? end = JsonConvert.DeserializeObject<GameEndPacket>(json);
+                    if (end == null) break;
+
+                    _myRoomId = 0;
+                    Console.WriteLine($"[판] 끝 ({end.Reason}) | 1등 {end.Winner} {end.Score}점");
+                    Console.WriteLine(BoardText(end.Board));
+                    Console.WriteLine("M을 누르면 다시 매칭");
+                    break;
+
                 default:
                     Console.WriteLine($"[받음] Type {type} : {json}");
                     break;
@@ -163,6 +187,23 @@ namespace FishGame.TestClient
 
                 if (text.Length > 0) text += ", ";
                 text += $"{parts[1]}({parts[0]})";
+            }
+
+            return text;
+        }
+
+        // "1,fish1,0|2,fish2,0" -> 한 줄에 한 명씩 "  1등 fish1 0점"
+        private static string BoardText(string board)
+        {
+            string text = "";
+
+            foreach (string one in board.Split('|'))
+            {
+                string[] parts = one.Split(',');
+                if (parts.Length < 3) continue;
+
+                if (text.Length > 0) text += "\n";
+                text += $"  {parts[0]}등 {parts[1]} {parts[2]}점";
             }
 
             return text;

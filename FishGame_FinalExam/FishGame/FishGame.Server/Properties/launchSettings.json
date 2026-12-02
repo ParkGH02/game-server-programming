@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "FishGame.Server": {
+      "commandName": "Project",
+      "commandLineArgs": "--round 30"
+    }
+  }
+}
