@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,6 +22,11 @@ namespace FishGame.Server
         // 들어가 있는 방 (없으면 null). Room이 넣고 뺌
         public Room? Room { get; set; }
 
+        // UDP: UdpServer가 넣고 GameLoop가 씀
+        public IPAddress RemoteIp { get; }                          // TCP로 접속한 IP (출처 검사용)
+        public IPEndPoint? UdpEndPoint { get; set; }                // HELLO로 등록한 UDP 주소
+        public ConcurrentQueue<MoveInput> MoveQueue { get; } = new();
+
         private readonly Socket _socket;
         private int _closed = 0;   // 1이면 이미 끊음
 
@@ -29,6 +36,7 @@ namespace FishGame.Server
         {
             Id = id;
             _socket = socket;
+            RemoteIp = ((IPEndPoint)socket.RemoteEndPoint!).Address;
         }
 
         public async Task RunAsync()
