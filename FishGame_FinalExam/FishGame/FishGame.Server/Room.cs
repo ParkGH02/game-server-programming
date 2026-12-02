@@ -6,7 +6,7 @@ namespace FishGame.Server
 {
     // 방 1개
     // 하는 일: 사람 넣기, 빼기 -> 방 사람들에게 알리기 -> 판 끝나면 결과 보내고 비우기
-    // 사람 목록은 Matchmaker의 lock 안에서만 바뀜
+    // 사람 목록은 Matchmaker의 lock 안에서만 바뀜. 판 안 위치는 GameLoop가 따로 가짐
     public class Room
     {
         public const int MAX_PLAYERS = 10;
@@ -33,6 +33,7 @@ namespace FishGame.Server
             {
                 _members.Add(s);
                 s.Room = this;
+                Loop.AddPlayer(s);
             }
 
             Broadcast(MakeMatched());
@@ -54,6 +55,7 @@ namespace FishGame.Server
 
             _members.Add(session);
             session.Room = this;
+            Loop.AddPlayer(session);
 
             _ = session.SendAsync(MakeMatched());
             _ = session.SendAsync(Loop.MakeStartPacket());
@@ -66,6 +68,7 @@ namespace FishGame.Server
         {
             if (!_members.Remove(session)) return;
             session.Room = null;
+            Loop.RemovePlayer(session);
 
             Broadcast(new RoomMemberPacket
             {
