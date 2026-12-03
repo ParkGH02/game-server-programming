@@ -9,7 +9,7 @@ namespace FishGame.Server
 {
     // 방 하나의 판 진행 (방마다 하나)
     // 틱 순서: 들어오고 나간 사람 반영 -> 아이템 채우기 -> (대기 중이면 위치만 알림)
-    //          -> 걸음 -> 먹기 -> 목표 점수, 시간 끝 확인 -> STATE, ITEMS 알리기
+    //          -> 걸음 -> 먹기 -> 잡아먹기 -> 부활 -> 목표 점수, 시간 끝 확인 -> STATE, ITEMS 알리기
     // 판 안 사람(_players), 아이템(_items)은 이 틱 스레드만 건드림. 다른 스레드는 큐에 넣기만 -> lock 없음
     public class GameLoop
     {
@@ -24,6 +24,10 @@ namespace FishGame.Server
 
         public const int MAX_ITEMS = 15;   // 맵에 항상 깔려 있는 아이템 수
         public const int ITEM_SCORE = 10;
+
+        public const double KILL_COVER = 0.3;   // 30% 이상 덮으면 잡아먹음
+        public const int RESPAWN_SECONDS = 5;
+        public const int DEAD_SCORE = 1;        // 죽으면 점수 1로
 
         // 판 길이, 목표 점수. 서버 실행 인자 --round, --goal 로 바꿈 (테스트용)
         public static int RoundSeconds { get; set; } = DEFAULT_ROUND_SECONDS;
@@ -132,9 +136,11 @@ namespace FishGame.Server
                 Console.WriteLine($"[판] {_room.Id}번 방 시작 | {RoundSeconds}초, 목표 {GoalScore}점");
             }
 
-            // 3. 걸음 -> 먹기 (잡아먹기는 7단계)
+            // 3. 걸음 -> 먹기 -> 잡아먹기 -> 부활
             MovePlayers();
             EatItems();
+            CheckKills(now);
+            RespawnPlayers(now);
 
             // 4. 끝 확인: 목표 점수 먼저, 그다음 시간
             if (_players.Values.Any(p => p.Score >= GoalScore))
@@ -158,7 +164,8 @@ namespace FishGame.Server
             while (_joins.TryDequeue(out ClientSession? s))
             {
                 s.MoveQueue.Clear();   // 지난 판에서 남은 입력은 버림
-                _players[s.Id] = new Player(s, _random.Next(MAP_WIDTH), _random.Next(MAP_HEIGHT));
+                (int x, int y) = RandomCell();
+                _players[s.Id] = new Player(s, x, y);
             }
 
             while (_leaves.TryDequeue(out ClientSession? s))
@@ -173,7 +180,8 @@ namespace FishGame.Server
             while (_items.Count < MAX_ITEMS)
             {
                 _nextItemId++;
-                _items[_nextItemId] = new Item(_nextItemId, _random.Next(MAP_WIDTH), _random.Next(MAP_HEIGHT));
+                (int x, int y) = RandomCell();
+                _items[_nextItemId] = new Item(_nextItemId, x, y);
             }
         }
 
@@ -191,6 +199,13 @@ namespace FishGame.Server
         {
             foreach (Player p in _players.Values)
             {
+                // 죽어 있으면 입력은 버림
+                if (p.IsDead)
+                {
+                    p.Session.MoveQueue.Clear();
+                    continue;
+                }
+
                 if (p.StepWait > 0)
                 {
                     p.StepWait--;
@@ -214,12 +229,14 @@ namespace FishGame.Server
         {
             foreach (Player p in _players.Values)
             {
+                if (p.IsDead) continue;
+
                 foreach (Item item in _items.Values.ToList())
                 {
                     if (!p.CanReach(item.X, item.Y)) continue;
 
                     _items.Remove(item.Id);
-                    p.Score += ITEM_SCORE;
+                    p.AddScore(ITEM_SCORE);
                     p.ItemsEaten++;
 
                     SendToAll(new ItemTakenPacket
@@ -234,10 +251,88 @@ namespace FishGame.Server
             }
         }
 
+        // 살아 있는 두 사람씩 비교: 점수 높은 쪽 몸이 낮은 쪽 몸을 KILL_COVER 이상 덮으면 잡아먹음
+        private void CheckKills(DateTime now)
+        {
+            List<Player> alive = _players.Values.Where(p => !p.IsDead).ToList();
+
+            for (int i = 0; i < alive.Count; i++)
+            {
+                for (int j = i + 1; j < alive.Count; j++)
+                {
+                    Player a = alive[i];
+                    Player b = alive[j];
+
+                    // 이번 틱에 앞에서 이미 죽었으면 넘김
+                    if (a.IsDead || b.IsDead) continue;
+
+                    // 같은 점수면 서로 못 먹음
+                    if (a.Score == b.Score) continue;
+
+                    Player big = a.Score > b.Score ? a : b;
+                    Player small = big == a ? b : a;
+
+                    if (big.CoverRatio(small) < KILL_COVER) continue;
+
+                    Kill(big, small, now);
+                }
+            }
+        }
+
+        // 잡아먹기: 점수 흡수 -> 먹힌 쪽 1점, 죽음 -> 모두에게 KILL
+        private void Kill(Player killer, Player dead, DateTime now)
+        {
+            int gained = dead.Score;
+
+            killer.AddScore(gained);
+            killer.Kills++;
+
+            dead.Deaths++;
+            dead.Score = DEAD_SCORE;
+            dead.IsDead = true;
+            dead.RespawnAt = now.AddSeconds(RESPAWN_SECONDS);
+            dead.Session.MoveQueue.Clear();
+
+            SendToAll(new KillPacket
+            {
+                KillerId = killer.Id,
+                DeadId = dead.Id,
+                Gained = gained,
+            });
+
+            Console.WriteLine($"[판] {_room.Id}번 방 : {killer.Session.Nickname} -> {dead.Session.Nickname} 잡아먹음 | +{gained}점");
+        }
+
+        // 부활 시각이 된 사람: 무작위 자리에서 다시 시작 -> 모두에게 RESPAWN
+        private void RespawnPlayers(DateTime now)
+        {
+            foreach (Player p in _players.Values)
+            {
+                if (!p.IsDead || now < p.RespawnAt) continue;
+
+                p.IsDead = false;
+                (p.X, p.Y) = RandomCell();
+                p.StepWait = 0;
+                p.Session.MoveQueue.Clear();
+
+                SendToAll(new RespawnPacket
+                {
+                    PlayerId = p.Id,
+                    X = p.X,
+                    Y = p.Y,
+                });
+
+                Console.WriteLine($"[판] {_room.Id}번 방 : {p.Session.Nickname} 부활 ({p.X},{p.Y})");
+            }
+        }
+
+        // STATE|AckSeq|id,x,y,점수|... (살아 있는 사람만), ITEMS|아이템id,x,y|...
         // 뒷부분은 모두 같아서 한 번만 만들고, STATE는 AckSeq만 사람마다 다르게
         private void SendState()
         {
-            string body = string.Join("|", _players.Values.Select(p => $"{p.Id},{p.X},{p.Y},{p.Score}"));
+            string body = string.Join("|", _players.Values
+                .Where(p => !p.IsDead)
+                .Select(p => $"{p.Id},{p.X},{p.Y},{p.Score}"));
             string items = $"{UdpPacket.ITEMS}|" + string.Join("|", _items.Values.Select(i => $"{i.Id},{i.X},{i.Y}"));
 
             foreach (Player p in _players.Values)
@@ -264,6 +359,12 @@ namespace FishGame.Server
         {
             _stopped = true;
             GameServer.Instance.Matchmaker.EndRoom(_room, reason);
+        }
+
+        // 맵 안 무작위 칸
+        private (int X, int Y) RandomCell()
+        {
+            return (_random.Next(MAP_WIDTH), _random.Next(MAP_HEIGHT));
         }
 
         // from부터 to까지 남은 초 (올림, 지났으면 0)
