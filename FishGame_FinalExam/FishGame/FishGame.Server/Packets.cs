@@ -69,7 +69,7 @@
     public enum EndReason
     {
         TimeOver = 0,
-        ScoreReached = 1,   // 목표 점수 도달 (6단계)
+        ScoreReached = 1,   // 목표 점수 도달
     }
 
     // 모든 패킷의 공통 부분. 받을 때 Type만 먼저 읽어서 종류를 고름
@@ -136,12 +136,22 @@
         public string Board { get; set; } = "";    // "순위,닉네임,점수|..." 5등까지
     }
 
+    // 누가 아이템을 먹음 (방 전체에게)
+    public class ItemTakenPacket : PacketBase
+    {
+        public ItemTakenPacket() { Type = PacketType.ITEM_TAKEN; }
+        public int ItemId { get; set; }
+        public int PlayerId { get; set; }   // 먹은 사람
+        public int Score { get; set; }      // 먹은 사람의 바뀐 점수
+    }
+
     // UDP 메시지 이름. UDP는 JSON 대신 | 로 나눈 문자열
     public static class UdpPacket
     {
         public const string HELLO = "HELLO";   // 클라 -> 서버 HELLO|id (내 UDP 주소 등록)
         public const string MOVE = "MOVE";     // 클라 -> 서버 MOVE|id|seq|dx|dy (dx, dy는 -1, 0, 1)
         public const string STATE = "STATE";   // 서버 -> 클라 STATE|AckSeq|id,x,y,점수|... (판에 있는 사람 전체)
+        public const string ITEMS = "ITEMS";   // 서버 -> 클라 ITEMS|아이템id,x,y|... (맵 위 아이템 전체)
     }
 
     // 나머지 패킷 클래스는 그 기능을 만드는 단계에서 추가
