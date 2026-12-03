@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -12,7 +13,7 @@ namespace FishGame.TestClient
 {
     // 콘솔 테스트 클라이언트
     // 흐름: 접속 -> 로그인 입력 -> 받은 패킷 출력 + 키 눌러서 패킷 보내기
-    // TCP: 로그인, 매칭, 판 시작/끝 / UDP: 이동(MOVE) 보내기, 위치(STATE) 받기
+    // TCP: 로그인, 매칭, 판 시작/끝, 아이템 먹음 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
     internal class Program
     {
         private const string SERVER_IP = "127.0.0.1";
@@ -39,6 +40,11 @@ namespace FishGame.TestClient
         // 번호 -> 닉네임 (STATE에는 번호만 와서). TCP 받기와 UDP 받기가 같이 씀
         private static readonly ConcurrentDictionary<int, string> _names = new();
         private static string _lastStateBody = "";
+
+        // 내 위치, 아이템 좌표 (UDP 받기 스레드만 씀)
+        private static int _myX = 0;
+        private static int _myY = 0;
+        private static readonly List<(int X, int Y)> _items = new();
 
         static async Task Main(string[] args)
         {
@@ -125,7 +131,7 @@ namespace FishGame.TestClient
             Console.WriteLine("[클라] 서버와 연결이 끊겼습니다.");
         }
 
-        // 받은 패킷 종류별로 출력
+        // 받은 TCP 패킷 종류별로 출력
         private static void HandlePacket(string json)
         {
             PacketBase? head = JsonConvert.DeserializeObject<PacketBase>(json);
@@ -204,6 +210,14 @@ namespace FishGame.TestClient
                     SendUdp($"{UdpPacket.HELLO}|{_myId}");
                     break;
 
+                case PacketType.ITEM_TAKEN:
+                    ItemTakenPacket? taken = JsonConvert.DeserializeObject<ItemTakenPacket>(json);
+                    if (taken == null) break;
+
+                    string who = taken.PlayerId == _myId ? "내가" : NameOf(taken.PlayerId);
+                    Console.WriteLine($"[아이템] {who} 먹음 -> {taken.Score}점");
+                    break;
+
                 case PacketType.GAME_END:
                     GameEndPacket? end = JsonConvert.DeserializeObject<GameEndPacket>(json);
                     if (end == null) break;
@@ -245,7 +259,6 @@ namespace FishGame.TestClient
             catch (SocketException) { }   // UDP라 실패해도 다음에 또 보냄
         }
 
-        // STATE 받기: 위치가 바뀌었을 때만 출력
         private static async Task UdpReceiveLoopAsync()
         {
             byte[] buffer = new byte[UDP_BUFFER_SIZE];
@@ -258,17 +271,7 @@ namespace FishGame.TestClient
                     SocketReceiveFromResult result = await _udp.ReceiveFromAsync(
                         new ArraySegment<byte>(buffer), SocketFlags.None, any);
 
-                    string message = Encoding.UTF8.GetString(buffer, 0, result.ReceivedBytes);
-
-                    // STATE|AckSeq|id,x,y,점수|...
-                    string[] parts = message.Split('|');
-                    if (parts.Length < 2 || parts[0] != UdpPacket.STATE) continue;
-
-                    string body = string.Join("|", parts.Skip(2));
-                    if (body == _lastStateBody) continue;
-                    _lastStateBody = body;
-
-                    Console.WriteLine($"[위치] {StateText(parts.Skip(2))}");
+                    HandleUdp(Encoding.UTF8.GetString(buffer, 0, result.ReceivedBytes));
                 }
                 catch (SocketException)
                 {
@@ -281,24 +284,86 @@ namespace FishGame.TestClient
             }
         }
 
-        // "1,3,4,0" 여러 개 -> "fish1(3,4) fish2*(10,2)"  (* = 나)
-        private static string StateText(System.Collections.Generic.IEnumerable<string> players)
+        // 받은 UDP 메시지 종류별로
+        private static void HandleUdp(string message)
         {
+            string[] parts = message.Split('|');
+
+            switch (parts[0])
+            {
+                case UdpPacket.STATE:
+                    HandleState(parts);
+                    break;
+
+                case UdpPacket.ITEMS:
+                    HandleItems(parts);
+                    break;
+            }
+        }
+
+        // STATE|AckSeq|id,x,y,점수|... : 위치나 점수가 바뀌었을 때만 출력
+        // 출력 예: [위치] fish1*(3,4) 20점 fish2(10,2) 0점 | 가까운 아이템 (5,4) 가로 2 세로 0
+        private static void HandleState(string[] parts)
+        {
+            if (parts.Length < 2) return;
+
+            string body = string.Join("|", parts.Skip(2));
+            if (body == _lastStateBody) return;
+            _lastStateBody = body;
+
             string text = "";
 
-            foreach (string one in players)
+            foreach (string one in parts.Skip(2))
             {
                 string[] p = one.Split(',');
-                if (p.Length < 4 || !int.TryParse(p[0], out int id)) continue;
+                if (p.Length < 4) continue;
+                if (!int.TryParse(p[0], out int id)) continue;
+                if (!int.TryParse(p[1], out int x) || !int.TryParse(p[2], out int y)) continue;
 
-                string name = _names.TryGetValue(id, out string? n) ? n : $"#{id}";
+                if (id == _myId)
+                {
+                    _myX = x;
+                    _myY = y;
+                }
+
                 string me = id == _myId ? "*" : "";
 
                 if (text.Length > 0) text += " ";
-                text += $"{name}{me}({p[1]},{p[2]})";
+                text += $"{NameOf(id)}{me}({x},{y}) {p[3]}점";
             }
 
-            return text;
+            Console.WriteLine($"[위치] {text}{NearestItemText()}");
+        }
+
+        // ITEMS|아이템id,x,y|... : 좌표만 저장 (가까운 아이템 안내용, 출력은 안 함)
+        private static void HandleItems(string[] parts)
+        {
+            _items.Clear();
+
+            foreach (string one in parts.Skip(1))
+            {
+                string[] p = one.Split(',');
+                if (p.Length < 3) continue;
+                if (!int.TryParse(p[1], out int x) || !int.TryParse(p[2], out int y)) continue;
+
+                _items.Add((x, y));
+            }
+        }
+
+        // 내 위치에서 가장 가까운 아이템 (가로 + 는 오른쪽, 세로 + 는 아래)
+        private static string NearestItemText()
+        {
+            if (_items.Count == 0) return "";
+
+            (int X, int Y) best = _items.OrderBy(i => Math.Abs(i.X - _myX) + Math.Abs(i.Y - _myY)).First();
+
+            return $" | 가까운 아이템 ({best.X},{best.Y}) 가로 {best.X - _myX} 세로 {best.Y - _myY}";
+        }
+
+        // 번호 -> 닉네임 (모르면 #번호)
+        private static string NameOf(int id)
+        {
+            return _names.TryGetValue(id, out string? name) ? name : $"#{id}";
         }
 
         // MATCHED의 "1,fish1|2,fish2"로 번호 -> 닉네임 표 새로 만들기
