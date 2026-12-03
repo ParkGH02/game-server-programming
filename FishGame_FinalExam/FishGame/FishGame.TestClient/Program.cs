@@ -13,7 +13,7 @@ namespace FishGame.TestClient
 {
     // 콘솔 테스트 클라이언트
     // 흐름: 접속 -> 로그인 입력 -> 받은 패킷 출력 + 키 눌러서 패킷 보내기
-    // TCP: 로그인, 매칭, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
+    // TCP: 로그인, 매칭, 난입, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
     internal class Program
     {
         private const string SERVER_IP = "127.0.0.1";
@@ -80,7 +80,7 @@ namespace FishGame.TestClient
             await PacketHelper.SendAsync(_socket, new LoginPacket { LoginId = id, Password = pw });
 
             // 4. 키 입력
-            Console.WriteLine("M : 매칭 요청 / WASD : 이동 / L : 로그인 다시 보내기 / Q : 종료");
+            Console.WriteLine("M : 매칭 요청 / J : 난입 / WASD : 이동 / L : 로그인 다시 보내기 / Q : 종료");
             while (true)
             {
                 ConsoleKey key = Console.ReadKey(true).Key;
@@ -92,6 +92,13 @@ namespace FishGame.TestClient
                     case ConsoleKey.M:
                         await PacketHelper.SendAsync(_socket, new PacketBase { Type = PacketType.MATCH_REQ });
                         Console.WriteLine("[보냄] MATCH_REQ");
+                        break;
+
+                    case ConsoleKey.J:
+                        Console.Write("들어갈 친구 닉네임 : ");
+                        string target = Console.ReadLine() ?? "";
+                        await PacketHelper.SendAsync(_socket, new DropInPacket { TargetNickname = target });
+                        Console.WriteLine($"[보냄] DROP_IN -> {target}");
                         break;
 
                     case ConsoleKey.L:
@@ -163,6 +170,18 @@ namespace FishGame.TestClient
                     else
                     {
                         Console.WriteLine($"[매칭] 실패 : {matchRes?.Code}");
+                    }
+                    break;
+
+                case PacketType.DROP_IN_RES:
+                    ResponsePacket? dropRes = JsonConvert.DeserializeObject<ResponsePacket>(json);
+                    if (dropRes != null && dropRes.Result)
+                    {
+                        Console.WriteLine("[난입] 성공 : 친구 방으로 들어갑니다");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[난입] 실패 : {dropRes?.Code}");
                     }
                     break;
 
