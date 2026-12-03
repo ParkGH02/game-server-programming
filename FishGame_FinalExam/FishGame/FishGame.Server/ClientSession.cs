@@ -98,6 +98,11 @@ namespace FishGame.Server
                     GameServer.Instance.Matchmaker.Request(this);
                     break;
 
+                case PacketType.DROP_IN:
+                    DropInPacket? drop = JsonConvert.DeserializeObject<DropInPacket>(json);
+                    GameServer.Instance.Matchmaker.DropIn(this, drop?.TargetNickname ?? "");
+                    break;
+
                 default:
                     Console.WriteLine($"[수신] 세션 {Id} : Type {type} (아직 처리 안 함)");
                     break;

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
@@ -64,6 +65,12 @@ namespace FishGame.Server
         public ClientSession? FindSession(int id)
         {
             return _sessions.TryGetValue(id, out ClientSession? s) ? s : null;
+        }
+
+        // 로그인한 사람 중 닉네임으로 찾기 (없으면 null). 난입에서 씀
+        public ClientSession? FindByNickname(string nickname)
+        {
+            return _sessions.Values.FirstOrDefault(s => s.IsLoggedIn && s.Nickname == nickname);
         }
     }
 }
