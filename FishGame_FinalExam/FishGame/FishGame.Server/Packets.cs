@@ -145,12 +145,30 @@
         public int Score { get; set; }      // 먹은 사람의 바뀐 점수
     }
 
+    // 누가 누구를 잡아먹음 (방 전체에게)
+    public class KillPacket : PacketBase
+    {
+        public KillPacket() { Type = PacketType.KILL; }
+        public int KillerId { get; set; }
+        public int DeadId { get; set; }
+        public int Gained { get; set; }   // 먹은 쪽이 얻은 점수 (먹힌 쪽 점수)
+    }
+
+    // 죽었던 사람이 다시 나타남 (방 전체에게)
+    public class RespawnPacket : PacketBase
+    {
+        public RespawnPacket() { Type = PacketType.RESPAWN; }
+        public int PlayerId { get; set; }
+        public int X { get; set; }
+        public int Y { get; set; }
+    }
+
     // UDP 메시지 이름. UDP는 JSON 대신 | 로 나눈 문자열
     public static class UdpPacket
     {
         public const string HELLO = "HELLO";   // 클라 -> 서버 HELLO|id (내 UDP 주소 등록)
         public const string MOVE = "MOVE";     // 클라 -> 서버 MOVE|id|seq|dx|dy (dx, dy는 -1, 0, 1)
-        public const string STATE = "STATE";   // 서버 -> 클라 STATE|AckSeq|id,x,y,점수|... (판에 있는 사람 전체)
+        public const string STATE = "STATE";   // 서버 -> 클라 STATE|AckSeq|id,x,y,점수|... (살아 있는 사람만)
         public const string ITEMS = "ITEMS";   // 서버 -> 클라 ITEMS|아이템id,x,y|... (맵 위 아이템 전체)
     }
 
