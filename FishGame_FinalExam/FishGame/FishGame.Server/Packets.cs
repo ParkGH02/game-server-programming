@@ -94,6 +94,13 @@
         public string Password { get; set; } = "";
     }
 
+    // 친구가 있는 방으로 들어가기 (응답은 ResponsePacket, Type = DROP_IN_RES)
+    public class DropInPacket : PacketBase
+    {
+        public DropInPacket() { Type = PacketType.DROP_IN; }
+        public string TargetNickname { get; set; } = "";
+    }
+
     // 서버 -> 클라
 
     public class LoginResPacket : ResponsePacket
