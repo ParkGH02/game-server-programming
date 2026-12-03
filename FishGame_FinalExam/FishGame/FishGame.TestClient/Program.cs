@@ -1,5 +1,9 @@
 ﻿using System;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading.Tasks;
 using FishGame.Server;
 using Newtonsoft.Json;
@@ -8,12 +12,18 @@ namespace FishGame.TestClient
 {
     // 콘솔 테스트 클라이언트
     // 흐름: 접속 -> 로그인 입력 -> 받은 패킷 출력 + 키 눌러서 패킷 보내기
+    // TCP: 로그인, 매칭, 판 시작/끝 / UDP: 이동(MOVE) 보내기, 위치(STATE) 받기
     internal class Program
     {
         private const string SERVER_IP = "127.0.0.1";
         private const int SERVER_PORT = 7777;
+        private const int SERVER_UDP_PORT = 7778;
+        private const int MOVE_COOLDOWN_MS = 100;   // 서버 걸음 간격(3틱, 약 100ms)과 맞춤
+        private const int UDP_BUFFER_SIZE = 4096;
 
         private static Socket _socket = null!;
+        private static Socket _udp = null!;
+        private static IPEndPoint _serverUdp = null!;
 
         // 로그인 성공하면 서버가 알려 준 내 정보
         private static int _myId = 0;
@@ -21,6 +31,14 @@ namespace FishGame.TestClient
 
         // 들어가 있는 방 번호 (0이면 방 없음)
         private static int _myRoomId = 0;
+
+        // 이동
+        private static int _moveSeq = 0;
+        private static DateTime _lastMoveAt = DateTime.MinValue;
+
+        // 번호 -> 닉네임 (STATE에는 번호만 와서). TCP 받기와 UDP 받기가 같이 씀
+        private static readonly ConcurrentDictionary<int, string> _names = new();
+        private static string _lastStateBody = "";
 
         static async Task Main(string[] args)
         {
@@ -37,8 +55,14 @@ namespace FishGame.TestClient
             }
             Console.WriteLine("[클라] 서버 연결됨");
 
-            // 2. 받기는 따로 돌림
+            // UDP 소켓 (포트는 아무거나 받음)
+            _serverUdp = new IPEndPoint(IPAddress.Parse(SERVER_IP), SERVER_UDP_PORT);
+            _udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+            _udp.Bind(new IPEndPoint(IPAddress.Any, 0));
+
+            // 2. 받기는 따로 돌림 (TCP, UDP 하나씩)
             _ = ReceiveLoopAsync();
+            _ = UdpReceiveLoopAsync();
 
             // 3. 로그인
             Console.Write("아이디 : ");
@@ -49,28 +73,36 @@ namespace FishGame.TestClient
             await PacketHelper.SendAsync(_socket, new LoginPacket { LoginId = id, Password = pw });
 
             // 4. 키 입력
-            Console.WriteLine("M : 매칭 요청 / L : 로그인 다시 보내기 / Q : 종료");
+            Console.WriteLine("M : 매칭 요청 / WASD : 이동 / L : 로그인 다시 보내기 / Q : 종료");
             while (true)
             {
                 ConsoleKey key = Console.ReadKey(true).Key;
 
                 if (key == ConsoleKey.Q) break;
 
-                if (key == ConsoleKey.M)
+                switch (key)
                 {
-                    await PacketHelper.SendAsync(_socket, new PacketBase { Type = PacketType.MATCH_REQ });
-                    Console.WriteLine("[보냄] MATCH_REQ");
-                }
-                else if (key == ConsoleKey.L)
-                {
-                    await PacketHelper.SendAsync(_socket, new LoginPacket { LoginId = id, Password = pw });
-                    Console.WriteLine("[보냄] LOGIN (다시)");
+                    case ConsoleKey.M:
+                        await PacketHelper.SendAsync(_socket, new PacketBase { Type = PacketType.MATCH_REQ });
+                        Console.WriteLine("[보냄] MATCH_REQ");
+                        break;
+
+                    case ConsoleKey.L:
+                        await PacketHelper.SendAsync(_socket, new LoginPacket { LoginId = id, Password = pw });
+                        Console.WriteLine("[보냄] LOGIN (다시)");
+                        break;
+
+                    case ConsoleKey.W: TryMove(0, -1); break;
+                    case ConsoleKey.S: TryMove(0, 1); break;
+                    case ConsoleKey.A: TryMove(-1, 0); break;
+                    case ConsoleKey.D: TryMove(1, 0); break;
                 }
             }
 
             // 5. 종료: 종료 신호 보내고 닫기
             _socket.Shutdown(SocketShutdown.Both);
             _socket.Close();
+            _udp.Close();
         }
 
         private static async Task ReceiveLoopAsync()
@@ -132,17 +164,27 @@ namespace FishGame.TestClient
                     if (matched == null) break;
 
                     _myRoomId = matched.RoomId;
+                    SaveNames(matched.Members);
                     Console.WriteLine($"[방] {matched.RoomId}번 방 입장 : {MemberText(matched.Members)}");
+
+                    // 방에 들어가면 UDP 주소 등록
+                    SendUdp($"{UdpPacket.HELLO}|{_myId}");
                     break;
 
                 case PacketType.ROOM_JOIN:
                     RoomMemberPacket? joined = JsonConvert.DeserializeObject<RoomMemberPacket>(json);
-                    Console.WriteLine($"[방] {joined?.Nickname} 들어옴 (번호 {joined?.PlayerId})");
+                    if (joined == null) break;
+
+                    _names[joined.PlayerId] = joined.Nickname;
+                    Console.WriteLine($"[방] {joined.Nickname} 들어옴 (번호 {joined.PlayerId})");
                     break;
 
                 case PacketType.ROOM_LEAVE:
                     RoomMemberPacket? left = JsonConvert.DeserializeObject<RoomMemberPacket>(json);
-                    Console.WriteLine($"[방] {left?.Nickname} 나감 (번호 {left?.PlayerId})");
+                    if (left == null) break;
+
+                    _names.TryRemove(left.PlayerId, out _);
+                    Console.WriteLine($"[방] {left.Nickname} 나감 (번호 {left.PlayerId})");
                     break;
 
                 case PacketType.GAME_START:
@@ -157,6 +199,9 @@ namespace FishGame.TestClient
                     {
                         Console.WriteLine($"[판] 진행 중에 들어옴 | 남은 시간 {start.Remain}초");
                     }
+
+                    // UDP는 잃어버릴 수 있어서 한 번 더 등록
+                    SendUdp($"{UdpPacket.HELLO}|{_myId}");
                     break;
 
                 case PacketType.GAME_END:
@@ -164,6 +209,7 @@ namespace FishGame.TestClient
                     if (end == null) break;
 
                     _myRoomId = 0;
+                    _lastStateBody = "";
                     Console.WriteLine($"[판] 끝 ({end.Reason}) | 1등 {end.Winner} {end.Score}점");
                     Console.WriteLine(BoardText(end.Board));
                     Console.WriteLine("M을 누르면 다시 매칭");
@@ -172,6 +218,100 @@ namespace FishGame.TestClient
                 default:
                     Console.WriteLine($"[받음] Type {type} : {json}");
                     break;
+            }
+        }
+
+        // 이동: 방에 있을 때만, 쿨타임 지났을 때만 MOVE|id|seq|dx|dy
+        private static void TryMove(int dx, int dy)
+        {
+            if (_myRoomId == 0) return;
+
+            // 서버가 약 100ms에 한 칸만 움직이니까 더 빨리 보내도 소용없음
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastMoveAt).TotalMilliseconds < MOVE_COOLDOWN_MS) return;
+            _lastMoveAt = now;
+
+            _moveSeq++;
+            SendUdp($"{UdpPacket.MOVE}|{_myId}|{_moveSeq}|{dx}|{dy}");
+        }
+
+        private static void SendUdp(string message)
+        {
+            byte[] data = Encoding.UTF8.GetBytes(message);
+            try
+            {
+                _udp.SendTo(data, _serverUdp);
+            }
+            catch (SocketException) { }   // UDP라 실패해도 다음에 또 보냄
+        }
+
+        // STATE 받기: 위치가 바뀌었을 때만 출력
+        private static async Task UdpReceiveLoopAsync()
+        {
+            byte[] buffer = new byte[UDP_BUFFER_SIZE];
+            EndPoint any = new IPEndPoint(IPAddress.Any, 0);
+
+            while (true)
+            {
+                try
+                {
+                    SocketReceiveFromResult result = await _udp.ReceiveFromAsync(
+                        new ArraySegment<byte>(buffer), SocketFlags.None, any);
+
+                    string message = Encoding.UTF8.GetString(buffer, 0, result.ReceivedBytes);
+
+                    // STATE|AckSeq|id,x,y,점수|...
+                    string[] parts = message.Split('|');
+                    if (parts.Length < 2 || parts[0] != UdpPacket.STATE) continue;
+
+                    string body = string.Join("|", parts.Skip(2));
+                    if (body == _lastStateBody) continue;
+                    _lastStateBody = body;
+
+                    Console.WriteLine($"[위치] {StateText(parts.Skip(2))}");
+                }
+                catch (SocketException)
+                {
+                    // 윈도우: 서버가 꺼져 있으면 예외가 남. 무시하고 계속
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;   // Q로 소켓을 닫음
+                }
+            }
+        }
+
+        // "1,3,4,0" 여러 개 -> "fish1(3,4) fish2*(10,2)"  (* = 나)
+        private static string StateText(System.Collections.Generic.IEnumerable<string> players)
+        {
+            string text = "";
+
+            foreach (string one in players)
+            {
+                string[] p = one.Split(',');
+                if (p.Length < 4 || !int.TryParse(p[0], out int id)) continue;
+
+                string name = _names.TryGetValue(id, out string? n) ? n : $"#{id}";
+                string me = id == _myId ? "*" : "";
+
+                if (text.Length > 0) text += " ";
+                text += $"{name}{me}({p[1]},{p[2]})";
+            }
+
+            return text;
+        }
+
+        // MATCHED의 "1,fish1|2,fish2"로 번호 -> 닉네임 표 새로 만들기
+        private static void SaveNames(string members)
+        {
+            _names.Clear();
+
+            foreach (string one in members.Split('|'))
+            {
+                string[] parts = one.Split(',');
+                if (parts.Length < 2 || !int.TryParse(parts[0], out int id)) continue;
+
+                _names[id] = parts[1];
             }
         }
 
