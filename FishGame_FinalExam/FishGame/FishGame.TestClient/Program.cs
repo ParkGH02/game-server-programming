@@ -13,13 +13,14 @@ namespace FishGame.TestClient
 {
     // 콘솔 테스트 클라이언트
     // 흐름: 접속 -> 로그인 입력 -> 받은 패킷 출력 + 키 눌러서 패킷 보내기
-    // TCP: 로그인, 매칭, 판 시작/끝, 아이템 먹음 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
+    // TCP: 로그인, 매칭, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
     internal class Program
     {
         private const string SERVER_IP = "127.0.0.1";
         private const int SERVER_PORT = 7777;
         private const int SERVER_UDP_PORT = 7778;
         private const int MOVE_COOLDOWN_MS = 100;   // 서버 걸음 간격(3틱, 약 100ms)과 맞춤
+        private const int RESPAWN_SECONDS = 5;      // 서버 부활 시간과 맞춤 (안내 문구용)
         private const int UDP_BUFFER_SIZE = 4096;
 
         private static Socket _socket = null!;
@@ -218,6 +219,33 @@ namespace FishGame.TestClient
                     Console.WriteLine($"[아이템] {who} 먹음 -> {taken.Score}점");
                     break;
 
+                case PacketType.KILL:
+                    KillPacket? kill = JsonConvert.DeserializeObject<KillPacket>(json);
+                    if (kill == null) break;
+
+                    // 내가 먹힘 / 내가 먹음 / 남끼리
+                    if (kill.DeadId == _myId)
+                    {
+                        Console.WriteLine($"[죽음] {NameOf(kill.KillerId)}한테 먹힘! {RESPAWN_SECONDS}초 뒤 부활");
+                    }
+                    else if (kill.KillerId == _myId)
+                    {
+                        Console.WriteLine($"[잡아먹기] 내가 {NameOf(kill.DeadId)}를 먹음 (+{kill.Gained}점)");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[잡아먹기] {NameOf(kill.KillerId)} -> {NameOf(kill.DeadId)} (+{kill.Gained}점)");
+                    }
+                    break;
+
+                case PacketType.RESPAWN:
+                    RespawnPacket? respawn = JsonConvert.DeserializeObject<RespawnPacket>(json);
+                    if (respawn == null) break;
+
+                    string whoBack = respawn.PlayerId == _myId ? "내가" : NameOf(respawn.PlayerId);
+                    Console.WriteLine($"[부활] {whoBack} 다시 나타남 ({respawn.X},{respawn.Y})");
+                    break;
+
                 case PacketType.GAME_END:
                     GameEndPacket? end = JsonConvert.DeserializeObject<GameEndPacket>(json);
                     if (end == null) break;
@@ -301,7 +329,7 @@ namespace FishGame.TestClient
             }
         }
 
-        // STATE|AckSeq|id,x,y,점수|... : 위치나 점수가 바뀌었을 때만 출력
+        // STATE|AckSeq|id,x,y,점수|... : 위치나 점수가 바뀌었을 때만 출력 (죽은 사람은 안 옴)
         // 출력 예: [위치] fish1*(3,4) 20점 fish2(10,2) 0점 | 가까운 아이템 (5,4) 가로 2 세로 0
         private static void HandleState(string[] parts)
         {
