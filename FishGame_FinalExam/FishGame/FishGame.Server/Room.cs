@@ -6,7 +6,7 @@ namespace FishGame.Server
 {
     // 방 1개
     // 하는 일: 사람 넣기, 빼기 -> 방 사람들에게 알리기 -> 판 끝나면 결과 보내고 비우기
-    // 사람 목록은 Matchmaker의 lock 안에서만 바뀜. 판 안 위치는 GameLoop가 따로 가짐
+    // 사람 목록은 Matchmaker의 lock 안에서만 바뀜. 판 안 위치, 점수는 GameLoop가 따로 가짐
     public class Room
     {
         public const int MAX_PLAYERS = 10;
@@ -86,29 +86,30 @@ namespace FishGame.Server
             Loop.Stop();
         }
 
-        // 판 끝: 순위 -> GAME_END -> 모두 방에서 빼기 (다시 M 가능)
+        // 판 끝: 점수 순위 -> GAME_END -> 모두 방에서 빼기 (다시 M 가능)
+        // EndRoom을 거쳐 틱 스레드에서 불림 -> GameLoop 점수를 바로 읽어도 됨
         public void End(EndReason reason)
         {
             Loop.Stop();
 
-            // 1. 순위
-            // TODO: 6단계에서 점수 높은 순으로 정렬. 지금은 모두 0점이라 들어온 순서
-            List<ClientSession> ranked = _members.ToList();
+            // 1. 점수 높은 순
+            List<Player> ranked = Loop.GetRanking();
 
             // 2. 1~5등 표 "순위,닉네임,점수|..."
             var lines = new List<string>();
             for (int i = 0; i < ranked.Count && i < BOARD_SIZE; i++)
             {
-                lines.Add($"{i + 1},{ranked[i].Nickname},0");
+                lines.Add($"{i + 1},{ranked[i].Session.Nickname},{ranked[i].Score}");
             }
 
-            string winner = ranked.Count > 0 ? ranked[0].Nickname : "";
+            string winner = ranked.Count > 0 ? ranked[0].Session.Nickname : "";
+            int winnerScore = ranked.Count > 0 ? ranked[0].Score : 0;
 
             Broadcast(new GameEndPacket
             {
                 Reason = reason,
                 Winner = winner,
-                Score = 0,
+                Score = winnerScore,
                 Board = string.Join("|", lines),
             });
 
@@ -119,7 +120,7 @@ namespace FishGame.Server
             }
             _members.Clear();
 
-            Console.WriteLine($"[판] {Id}번 방 끝 ({reason}) | 1등 {winner}");
+            Console.WriteLine($"[판] {Id}번 방 끝 ({reason}) | 1등 {winner} {winnerScore}점");
         }
 
         // 방 사람 전체에게 보내기

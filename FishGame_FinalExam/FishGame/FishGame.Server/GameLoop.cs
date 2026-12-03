@@ -8,20 +8,26 @@ using System.Threading.Tasks;
 namespace FishGame.Server
 {
     // 방 하나의 판 진행 (방마다 하나)
-    // 틱 순서: 들어오고 나간 사람 반영 -> (대기 중이면 위치만 알림) -> 걸음 -> 시간 끝 확인 -> STATE 알리기
-    // 판 안 사람(_players)은 이 틱 스레드만 건드림. 다른 스레드는 큐에 넣기만 -> lock 없음
+    // 틱 순서: 들어오고 나간 사람 반영 -> 아이템 채우기 -> (대기 중이면 위치만 알림)
+    //          -> 걸음 -> 먹기 -> 목표 점수, 시간 끝 확인 -> STATE, ITEMS 알리기
+    // 판 안 사람(_players), 아이템(_items)은 이 틱 스레드만 건드림. 다른 스레드는 큐에 넣기만 -> lock 없음
     public class GameLoop
     {
         public const int TICK_MS = 33;
         public const int WAIT_SECONDS = 3;
         public const int DEFAULT_ROUND_SECONDS = 180;
+        public const int DEFAULT_GOAL_SCORE = 300;
 
         public const int MAP_WIDTH = 40;
         public const int MAP_HEIGHT = 20;
         public const int STEP_TICKS = 3;   // 3틱(약 100ms)에 한 칸. 클라 이동 쿨타임과 맞춤
 
-        // 판 길이. 서버 실행 인자 --round 로 바꿈 (테스트용)
+        public const int MAX_ITEMS = 15;   // 맵에 항상 깔려 있는 아이템 수
+        public const int ITEM_SCORE = 10;
+
+        // 판 길이, 목표 점수. 서버 실행 인자 --round, --goal 로 바꿈 (테스트용)
         public static int RoundSeconds { get; set; } = DEFAULT_ROUND_SECONDS;
+        public static int GoalScore { get; set; } = DEFAULT_GOAL_SCORE;
 
         private readonly Room _room;
         private readonly DateTime _startAt;   // 대기 끝 = 판 시작
@@ -30,8 +36,10 @@ namespace FishGame.Server
         private bool _started = false;
         private volatile bool _stopped = false;
 
-        // 판 안 사람 (틱 스레드만 씀)
+        // 판 안 사람, 아이템 (틱 스레드만 씀)
         private readonly Dictionary<int, Player> _players = new();
+        private readonly Dictionary<int, Item> _items = new();
+        private int _nextItemId = 0;
 
         // 다른 스레드(Matchmaker)가 넣고 틱이 꺼내서 반영
         private readonly ConcurrentQueue<ClientSession> _joins = new();
@@ -67,6 +75,12 @@ namespace FishGame.Server
             _leaves.Enqueue(session);
         }
 
+        // 점수 높은 순 (Room.End에서 씀. Room.End는 EndRoom을 거쳐 틱 스레드에서 불림)
+        public List<Player> GetRanking()
+        {
+            return _players.Values.OrderByDescending(p => p.Score).ToList();
+        }
+
         // 지금 기준 GAME_START (진행 중에 들어온 사람도 남은 시간이 맞게)
         public GameStartPacket MakeStartPacket()
         {
@@ -100,8 +114,9 @@ namespace FishGame.Server
         {
             DateTime now = DateTime.UtcNow;
 
-            // 1. 들어오고 나간 사람 반영
+            // 1. 들어오고 나간 사람 반영, 아이템 채우기 (대기 중에도 보이게)
             ApplyJoinLeave();
+            FillItems();
 
             // 2. 대기 중: 입력은 버리고 위치만 알림
             if (!_started)
@@ -114,17 +129,23 @@ namespace FishGame.Server
                 }
 
                 _started = true;
-                Console.WriteLine($"[판] {_room.Id}번 방 시작 | {RoundSeconds}초");
+                Console.WriteLine($"[판] {_room.Id}번 방 시작 | {RoundSeconds}초, 목표 {GoalScore}점");
             }
 
-            // 3. 걸음 (아이템, 잡아먹기는 6~7단계)
+            // 3. 걸음 -> 먹기 (잡아먹기는 7단계)
             MovePlayers();
+            EatItems();
 
-            // 4. 시간 끝
+            // 4. 끝 확인: 목표 점수 먼저, 그다음 시간
+            if (_players.Values.Any(p => p.Score >= GoalScore))
+            {
+                End(EndReason.ScoreReached);
+                return;
+            }
+
             if (now >= _endAt)
             {
-                _stopped = true;
-                GameServer.Instance.Matchmaker.EndRoom(_room, EndReason.TimeOver);
+                End(EndReason.TimeOver);
                 return;
             }
 
@@ -143,6 +164,16 @@ namespace FishGame.Server
             while (_leaves.TryDequeue(out ClientSession? s))
             {
                 _players.Remove(s.Id);
+            }
+        }
+
+        // 모자란 만큼 무작위 자리에 새 아이템
+        private void FillItems()
+        {
+            while (_items.Count < MAX_ITEMS)
+            {
+                _nextItemId++;
+                _items[_nextItemId] = new Item(_nextItemId, _random.Next(MAP_WIDTH), _random.Next(MAP_HEIGHT));
             }
         }
 
@@ -178,11 +209,36 @@ namespace FishGame.Server
             }
         }
 
-        // STATE|AckSeq|id,x,y,점수|...
-        // 뒷부분은 모두 같아서 한 번만 만들고, AckSeq만 사람마다 다르게
+        // 덩치 안에 들어온 아이템 먹기. 같은 틱에 둘이 닿으면 먼저 확인한 사람이 가져감
+        private void EatItems()
+        {
+            foreach (Player p in _players.Values)
+            {
+                foreach (Item item in _items.Values.ToList())
+                {
+                    if (!p.CanReach(item.X, item.Y)) continue;
+
+                    _items.Remove(item.Id);
+                    p.Score += ITEM_SCORE;
+                    p.ItemsEaten++;
+
+                    SendToAll(new ItemTakenPacket
+                    {
+                        ItemId = item.Id,
+                        PlayerId = p.Id,
+                        Score = p.Score,
+                    });
+
+                    Console.WriteLine($"[판] {_room.Id}번 방 : {p.Session.Nickname} 아이템 먹음 | {p.Score}점");
+                }
+            }
+        }
+
+        // 뒷부분은 모두 같아서 한 번만 만들고, STATE는 AckSeq만 사람마다 다르게
         private void SendState()
         {
             string body = string.Join("|", _players.Values.Select(p => $"{p.Id},{p.X},{p.Y},{p.Score}"));
+            string items = $"{UdpPacket.ITEMS}|" + string.Join("|", _items.Values.Select(i => $"{i.Id},{i.X},{i.Y}"));
 
             foreach (Player p in _players.Values)
             {
@@ -190,7 +246,24 @@ namespace FishGame.Server
                 if (target == null) continue;   // 아직 HELLO 안 보냄
 
                 GameServer.Instance.Udp.Send(target, $"{UdpPacket.STATE}|{p.LastSeq}|{body}");
+                GameServer.Instance.Udp.Send(target, items);
             }
+        }
+
+        // 판 안 사람 전체에게 TCP로 보내기 (Room.Broadcast는 다른 스레드 목록이라 틱에서는 이걸 씀)
+        private void SendToAll(object packet)
+        {
+            foreach (Player p in _players.Values)
+            {
+                _ = p.Session.SendAsync(packet);
+            }
+        }
+
+        // 판 끝은 Matchmaker를 거쳐서 (끝나는 순간 누가 들어오는 것 방지)
+        private void End(EndReason reason)
+        {
+            _stopped = true;
+            GameServer.Instance.Matchmaker.EndRoom(_room, reason);
         }
 
         // from부터 to까지 남은 초 (올림, 지났으면 0)
