@@ -62,8 +62,22 @@ namespace BattleArenaServer
                 //
                 //   ★ 서버가 꺼져 있으면 serverSelectionTimeoutMS(3초) 뒤에 TimeoutException
                 // ═══════════════════════════════════════
-                await Task.CompletedTask;
-                throw new NotImplementedException("TODO 1");
+                
+                //[내 코드]
+                var client = new MongoClient(config);
+                IMongoDatabase db = client.GetDatabase(DB_NAME);
+                await db.RunCommandAsync<BsonDocument>(new BsonDocument("ping", 1));
+
+                Console.ForegroundColor = ConsoleColor.Green;
+                Console.WriteLine($"[Mongo] 연결 성공 — {DB_NAME}");
+                Console.ResetColor();
+
+                _db = db;
+
+
+                //[교수님 코드]
+                //나랑 같음!
+
 
 #pragma warning disable CS0162   // TODO 1 을 채우면 여기까지 옵니다
                 // ── 인덱스 만들기 (완성본) ──
