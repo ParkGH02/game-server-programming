@@ -32,6 +32,9 @@ namespace FishGame.Server
 
         public async Task StartAsync()
         {
+            // 0. DB 연결 확인 (실패해도 서버는 켜짐)
+            await Db.CheckAsync();
+
             // 1. UDP 열기 (받기는 따로 돎)
             Udp.Start();
 
