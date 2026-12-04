@@ -13,7 +13,7 @@ namespace FishGame.TestClient
 {
     // 콘솔 테스트 클라이언트
     // 흐름: 접속 -> 아이디/비번 입력 -> 받은 패킷 출력 + 키 눌러서 패킷 보내기
-    // TCP: 가입, 로그인, 닉네임, 매칭, 난입, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
+    // TCP: 가입, 로그인, 닉네임, 전적, 매칭, 난입, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
     internal class Program
     {
         private const string SERVER_IP = "127.0.0.1";
@@ -82,7 +82,7 @@ namespace FishGame.TestClient
 
             // 4. 키 입력
             Console.WriteLine("L : 로그인 / R : 가입 / I : 아이디, 비번 다시 입력 / N : 닉네임 정하기");
-            Console.WriteLine("M : 매칭 요청 / J : 난입 / WASD : 이동 / Q : 종료");
+            Console.WriteLine("M : 매칭 요청 / J : 난입 / H : 내 전적 / WASD : 이동 / Q : 종료");
             while (true)
             {
                 ConsoleKey key = Console.ReadKey(true).Key;
@@ -115,6 +115,11 @@ namespace FishGame.TestClient
                         await PacketHelper.SendAsync(_socket,
                             new NicknamePacket { Type = PacketType.CHECK_NICKNAME, Nickname = _pendingNickname });
                         Console.WriteLine($"[보냄] CHECK_NICKNAME ({_pendingNickname})");
+                        break;
+
+                    case ConsoleKey.H:
+                        await PacketHelper.SendAsync(_socket, new PacketBase { Type = PacketType.HISTORY_REQ });
+                        Console.WriteLine("[보냄] HISTORY_REQ");
                         break;
 
                     case ConsoleKey.M:
@@ -228,6 +233,19 @@ namespace FishGame.TestClient
                     {
                         Console.WriteLine($"[닉네임] 확정 실패 : {confirmRes?.Code}");
                     }
+                    break;
+
+                case PacketType.HISTORY_RES:
+                    HistoryResPacket? history = JsonConvert.DeserializeObject<HistoryResPacket>(json);
+                    if (history == null || !history.Result)
+                    {
+                        Console.WriteLine($"[전적] 실패 : {history?.Code}");
+                        break;
+                    }
+
+                    Console.WriteLine($"[전적] {history.PlayCount}판 | 최고 {history.BestScore}점 | " +
+                        $"킬 {history.TotalKills} 데스 {history.TotalDeaths} | 아이템 {history.TotalItems}개");
+                    Console.WriteLine(HistoryText(history.Games));
                     break;
 
                 case PacketType.MATCH_RES:
@@ -508,6 +526,26 @@ namespace FishGame.TestClient
 
                 if (text.Length > 0) text += ", ";
                 text += $"{parts[1]}({parts[0]})";
+            }
+
+            return text;
+        }
+
+        // "판번호,끝난시각,순위,인원,점수,킬,데스,아이템|..." -> 한 줄에 한 판씩
+        // 예: "  #3 12-04 21:48 | 1등/2명 | 50점 | 킬 0 데스 0 | 아이템 5"
+        private static string HistoryText(string games)
+        {
+            if (games.Length == 0) return "  (아직 끝까지 한 판이 없음)";
+
+            string text = "";
+
+            foreach (string one in games.Split('|'))
+            {
+                string[] p = one.Split(',');
+                if (p.Length < 8) continue;
+
+                if (text.Length > 0) text += "\n";
+                text += $"  #{p[0]} {p[1]} | {p[2]}등/{p[3]}명 | {p[4]}점 | 킬 {p[5]} 데스 {p[6]} | 아이템 {p[7]}";
             }
 
             return text;

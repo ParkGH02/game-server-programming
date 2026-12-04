@@ -126,6 +126,22 @@
         public string? Nickname { get; set; }   // null이면 닉네임 아직 없음
     }
 
+    // 내 전적 (요청은 PacketBase, Type = HISTORY_REQ)
+    public class HistoryResPacket : ResponsePacket
+    {
+        public HistoryResPacket() { Type = PacketType.HISTORY_RES; }
+
+        // 누적 (players)
+        public int PlayCount { get; set; }
+        public int BestScore { get; set; }
+        public int TotalKills { get; set; }
+        public int TotalDeaths { get; set; }
+        public int TotalItems { get; set; }
+
+        // 최근 판 (최신순) "판번호,끝난시각,순위,인원,점수,킬,데스,아이템|..."
+        public string Games { get; set; } = "";
+    }
+
     // 방에 들어감 (나 포함 방 사람 전체)
     public class MatchedPacket : PacketBase
     {

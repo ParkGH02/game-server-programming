@@ -24,10 +24,11 @@ namespace FishGame.Server
 
         public const int MAX_ITEMS = 15;   // 맵에 항상 깔려 있는 아이템 수
         public const int ITEM_SCORE = 10;
-
         public const double KILL_COVER = 0.3;   // 30% 이상 덮으면 잡아먹음
+        public const int KILL_SCORE = 30;       // 잡아먹으면 얻는 점수 (고정)
         public const int RESPAWN_SECONDS = 5;
-        public const int DEAD_SCORE = 1;        // 죽으면 점수 1로
+        public const int SAFE_SECONDS = 3;      // 부활 뒤 무적
+        public const int DEAD_SCORE = 0;        // 죽으면 점수 0으로
 
         // 판 길이, 목표 점수. 서버 실행 인자 --round, --goal 로 바꿈 (테스트용)
         public static int RoundSeconds { get; set; } = DEFAULT_ROUND_SECONDS;
@@ -275,6 +276,9 @@ namespace FishGame.Server
                     Player big = a.Score > b.Score ? a : b;
                     Player small = big == a ? b : a;
 
+                    // 부활 직후 무적이면 못 먹음
+                    if (now < small.SafeUntil) continue;
+
                     if (big.CoverRatio(small) < KILL_COVER) continue;
 
                     Kill(big, small, now);
@@ -282,12 +286,10 @@ namespace FishGame.Server
             }
         }
 
-        // 잡아먹기: 점수 흡수 -> 먹힌 쪽 1점, 죽음 -> 모두에게 KILL
+        // 잡아먹기: 먹은 쪽 +KILL_SCORE -> 먹힌 쪽 0점, 죽음 -> 모두에게 KILL
         private void Kill(Player killer, Player dead, DateTime now)
         {
-            int gained = dead.Score;
-
-            killer.AddScore(gained);
+            killer.AddScore(KILL_SCORE);
             killer.Kills++;
 
             dead.Deaths++;
@@ -300,13 +302,13 @@ namespace FishGame.Server
             {
                 KillerId = killer.Id,
                 DeadId = dead.Id,
-                Gained = gained,
+                Gained = KILL_SCORE,
             });
 
-            Console.WriteLine($"[판] {_room.Id}번 방 : {killer.Session.Nickname} -> {dead.Session.Nickname} 잡아먹음 | +{gained}점");
+            Console.WriteLine($"[판] {_room.Id}번 방 : {killer.Session.Nickname} -> {dead.Session.Nickname} 잡아먹음 | +{KILL_SCORE}점");
         }
 
-        // 부활 시각이 된 사람: 무작위 자리에서 다시 시작 -> 모두에게 RESPAWN
+        // 부활 시각이 된 사람: 무작위 자리에서 다시 시작 + SAFE_SECONDS 무적 -> 모두에게 RESPAWN
         private void RespawnPlayers(DateTime now)
         {
             foreach (Player p in _players.Values)
@@ -314,6 +316,7 @@ namespace FishGame.Server
                 if (!p.IsDead || now < p.RespawnAt) continue;
 
                 p.IsDead = false;
+                p.SafeUntil = now.AddSeconds(SAFE_SECONDS);
                 (p.X, p.Y) = RandomCell();
                 p.StepWait = 0;
                 p.Session.MoveQueue.Clear();
@@ -325,7 +328,7 @@ namespace FishGame.Server
                     Y = p.Y,
                 });
 
-                Console.WriteLine($"[판] {_room.Id}번 방 : {p.Session.Nickname} 부활 ({p.X},{p.Y})");
+                Console.WriteLine($"[판] {_room.Id}번 방 : {p.Session.Nickname} 부활 ({p.X},{p.Y}) | {SAFE_SECONDS}초 무적");
             }
         }
 

@@ -29,6 +29,7 @@ namespace FishGame.Server
         // 죽음 (죽어 있는 동안은 못 움직이고, 못 먹고, STATE에 안 나옴)
         public bool IsDead { get; set; }
         public DateTime RespawnAt { get; set; }
+        public DateTime SafeUntil { get; set; }   // 이 시각까지 무적 (부활 직후)
 
         // 덩치: 점수가 클수록 넓게 닿음 (0점이면 같은 칸만)
         public int Radius => Math.Min(MAX_RADIUS, Score / RADIUS_STEP);

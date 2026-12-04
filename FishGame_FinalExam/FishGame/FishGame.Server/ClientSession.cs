@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -21,6 +22,7 @@ namespace FishGame.Server
         private const int PASSWORD_MAX = 64;
         private const int NICKNAME_MIN = 2;
         private const int NICKNAME_MAX = 12;   // players.nickname VARCHAR(12)
+        private const int HISTORY_COUNT = 5;   // 전적에서 보여 줄 최근 판 수
 
         public int Id { get; }   // 게임 안 번호 (세션 번호). STATE, 방, 패킷에 이 번호를 씀
 
@@ -136,6 +138,10 @@ namespace FishGame.Server
                     }
                     DropInPacket? drop = JsonConvert.DeserializeObject<DropInPacket>(json);
                     GameServer.Instance.Matchmaker.DropIn(this, drop?.TargetNickname ?? "");
+                    break;
+
+                case PacketType.HISTORY_REQ:
+                    await HandleHistoryAsync();
                     break;
 
                 default:
@@ -338,6 +344,41 @@ namespace FishGame.Server
                     res.Code = ResultCode.DbUnavailable;
                     Console.WriteLine($"[DB] 닉네임 저장 실패 ({ex.Number}) {ex.Message}");
                 }
+            }
+
+            await SendAsync(res);
+        }
+
+        // 내 전적: 누적(players) + 최근 판(game_records + games) -> HISTORY_RES
+        private async Task HandleHistoryAsync()
+        {
+            var res = new HistoryResPacket();
+
+            try
+            {
+                // 1. 누적
+                PlayerStats? stats = await HistoryRepository.FindStatsAsync(DbId);
+                if (stats != null)
+                {
+                    res.PlayCount = stats.PlayCount;
+                    res.BestScore = stats.BestScore;
+                    res.TotalKills = stats.TotalKills;
+                    res.TotalDeaths = stats.TotalDeaths;
+                    res.TotalItems = stats.TotalItems;
+                }
+
+                // 2. 최근 판 (최신순)
+                List<HistoryLine> recent = await HistoryRepository.FindRecentAsync(DbId, HISTORY_COUNT);
+                res.Games = string.Join("|", recent.Select(h =>
+                    $"{h.Gid},{h.EndedAt:MM-dd HH:mm},{h.Ranking},{h.Players},{h.FinalScore},{h.Kills},{h.Deaths},{h.ItemsEaten}"));
+
+                res.Result = true;
+                res.Code = ResultCode.Ok;
+            }
+            catch (MySqlException ex)
+            {
+                res.Code = ResultCode.DbUnavailable;
+                Console.WriteLine($"[DB] 전적 조회 실패 ({ex.Number}) {ex.Message}");
             }
 
             await SendAsync(res);
