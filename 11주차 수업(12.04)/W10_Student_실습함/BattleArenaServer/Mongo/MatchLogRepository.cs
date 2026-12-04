@@ -92,8 +92,9 @@ namespace BattleArenaServer
             //   ★ 람다(x => …)로 써도 드라이버가 { match_id: 7 } 필터로 바꿔 줍니다.
             //   ★ 없으면 null — 8주차 ReadAsync() == false, 9주차 Redis nil 과 같은 이야기
             // ═══════════════════════════════════════
-            await Task.CompletedTask;
-            throw new NotImplementedException("TODO 4");
+            //[내 코드][교수님 코드] 따라씀...
+            // 판 번호가 같은 문서 하나 (없으면 null)
+            return await MongoStore.Logs.Find(x => x.MatchId == matchId).FirstOrDefaultAsync();
         }
 
         /// <summary>판 로그 개수 (완성본)</summary>
