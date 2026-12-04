@@ -12,8 +12,8 @@ using Newtonsoft.Json;
 namespace FishGame.TestClient
 {
     // 콘솔 테스트 클라이언트
-    // 흐름: 접속 -> 로그인 입력 -> 받은 패킷 출력 + 키 눌러서 패킷 보내기
-    // TCP: 로그인, 매칭, 난입, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
+    // 흐름: 접속 -> 아이디/비번 입력 -> 받은 패킷 출력 + 키 눌러서 패킷 보내기
+    // TCP: 가입, 로그인, 닉네임, 매칭, 난입, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
     internal class Program
     {
         private const string SERVER_IP = "127.0.0.1";
@@ -30,6 +30,9 @@ namespace FishGame.TestClient
         // 로그인 성공하면 서버가 알려 준 내 정보
         private static int _myId = 0;
         private static string _myNickname = "";
+
+        // N으로 입력한 닉네임 (확인이 통과하면 이 값으로 확정을 보냄)
+        private static string _pendingNickname = "";
 
         // 들어가 있는 방 번호 (0이면 방 없음)
         private static int _myRoomId = 0;
@@ -71,16 +74,15 @@ namespace FishGame.TestClient
             _ = ReceiveLoopAsync();
             _ = UdpReceiveLoopAsync();
 
-            // 3. 로그인
+            // 3. 아이디, 비번 입력 (보내는 건 L 로그인 / R 가입)
             Console.Write("아이디 : ");
             string id = Console.ReadLine() ?? "";
             Console.Write("비밀번호 : ");
             string pw = Console.ReadLine() ?? "";
 
-            await PacketHelper.SendAsync(_socket, new LoginPacket { LoginId = id, Password = pw });
-
             // 4. 키 입력
-            Console.WriteLine("M : 매칭 요청 / J : 난입 / WASD : 이동 / L : 로그인 다시 보내기 / Q : 종료");
+            Console.WriteLine("L : 로그인 / R : 가입 / I : 아이디, 비번 다시 입력 / N : 닉네임 정하기");
+            Console.WriteLine("M : 매칭 요청 / J : 난입 / WASD : 이동 / Q : 종료");
             while (true)
             {
                 ConsoleKey key = Console.ReadKey(true).Key;
@@ -89,6 +91,32 @@ namespace FishGame.TestClient
 
                 switch (key)
                 {
+                    case ConsoleKey.L:
+                        await PacketHelper.SendAsync(_socket, new LoginPacket { LoginId = id, Password = pw });
+                        Console.WriteLine($"[보냄] LOGIN ({id})");
+                        break;
+
+                    case ConsoleKey.R:
+                        await PacketHelper.SendAsync(_socket, new RegisterPacket { LoginId = id, Password = pw });
+                        Console.WriteLine($"[보냄] REGISTER ({id})");
+                        break;
+
+                    case ConsoleKey.I:
+                        Console.Write("아이디 : ");
+                        id = Console.ReadLine() ?? "";
+                        Console.Write("비밀번호 : ");
+                        pw = Console.ReadLine() ?? "";
+                        break;
+
+                    case ConsoleKey.N:
+                        // 먼저 확인(CHECK)만 보내고, 통과하면 받는 쪽에서 확정(CONFIRM)을 보냄
+                        Console.Write("닉네임 : ");
+                        _pendingNickname = (Console.ReadLine() ?? "").Trim();
+                        await PacketHelper.SendAsync(_socket,
+                            new NicknamePacket { Type = PacketType.CHECK_NICKNAME, Nickname = _pendingNickname });
+                        Console.WriteLine($"[보냄] CHECK_NICKNAME ({_pendingNickname})");
+                        break;
+
                     case ConsoleKey.M:
                         await PacketHelper.SendAsync(_socket, new PacketBase { Type = PacketType.MATCH_REQ });
                         Console.WriteLine("[보냄] MATCH_REQ");
@@ -99,11 +127,6 @@ namespace FishGame.TestClient
                         string target = Console.ReadLine() ?? "";
                         await PacketHelper.SendAsync(_socket, new DropInPacket { TargetNickname = target });
                         Console.WriteLine($"[보냄] DROP_IN -> {target}");
-                        break;
-
-                    case ConsoleKey.L:
-                        await PacketHelper.SendAsync(_socket, new LoginPacket { LoginId = id, Password = pw });
-                        Console.WriteLine("[보냄] LOGIN (다시)");
                         break;
 
                     case ConsoleKey.W: TryMove(0, -1); break;
@@ -147,17 +170,63 @@ namespace FishGame.TestClient
 
             switch (type)
             {
+                case PacketType.REGISTER_RES:
+                    ResponsePacket? regRes = JsonConvert.DeserializeObject<ResponsePacket>(json);
+                    if (regRes != null && regRes.Result)
+                    {
+                        Console.WriteLine("[가입] 성공 : L을 눌러 로그인하세요");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[가입] 실패 : {regRes?.Code}");
+                    }
+                    break;
+
                 case PacketType.LOGIN_RES:
                     LoginResPacket? res = JsonConvert.DeserializeObject<LoginResPacket>(json);
-                    if (res != null && res.Result)
+                    if (res == null || !res.Result)
                     {
-                        _myId = res.PlayerId;
-                        _myNickname = res.Nickname ?? "";
+                        Console.WriteLine($"[로그인] 실패 : {res?.Code}");
+                        break;
+                    }
+
+                    _myId = res.PlayerId;
+                    _myNickname = res.Nickname ?? "";
+
+                    if (_myNickname.Length > 0)
+                    {
                         Console.WriteLine($"[로그인] 성공 : {_myNickname} (내 번호 {_myId})");
                     }
                     else
                     {
-                        Console.WriteLine($"[로그인] 실패 : {res?.Code}");
+                        Console.WriteLine($"[로그인] 성공 (내 번호 {_myId}) | 닉네임이 없습니다. N을 눌러 정하세요");
+                    }
+                    break;
+
+                case PacketType.CHECK_NICKNAME_RES:
+                    ResponsePacket? checkRes = JsonConvert.DeserializeObject<ResponsePacket>(json);
+                    if (checkRes == null || !checkRes.Result)
+                    {
+                        Console.WriteLine($"[닉네임] 사용 불가 : {checkRes?.Code}");
+                        break;
+                    }
+
+                    // 확인 통과 -> 바로 확정 보내기 (받기 스레드라 기다리지 않고 보냄)
+                    Console.WriteLine($"[닉네임] {_pendingNickname} 사용 가능 -> 확정 보냄");
+                    _ = PacketHelper.SendAsync(_socket,
+                        new NicknamePacket { Type = PacketType.CONFIRM_NICKNAME, Nickname = _pendingNickname });
+                    break;
+
+                case PacketType.CONFIRM_NICKNAME_RES:
+                    ResponsePacket? confirmRes = JsonConvert.DeserializeObject<ResponsePacket>(json);
+                    if (confirmRes != null && confirmRes.Result)
+                    {
+                        _myNickname = _pendingNickname;
+                        Console.WriteLine($"[닉네임] {_myNickname}(으)로 정함! M을 눌러 매칭");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[닉네임] 확정 실패 : {confirmRes?.Code}");
                     }
                     break;
 
