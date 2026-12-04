@@ -67,12 +67,16 @@ namespace BattleArenaServer
             //   ★ "players.nickname" — 점(.)으로 배열 안의 칸을 가리킵니다.
             //     배열 원소 중 하나라도 맞으면 그 문서가 나옵니다.
             // ═══════════════════════════════════════
-            await Task.CompletedTask;
-            throw new NotImplementedException("TODO 3");
-            //[내 코드]
 
+            //[내 코드]//[교수님 코드] 따라씀..
+            // 1. 필터 : players 배열 안에 이 닉네임이 있는 판
+            var filter = Builders<MatchLog>.Filter.Eq("players.nickname", nickname);
 
-            //[교수님 코드]
+            // 2. 찾기 -> 최신순 -> n개만 -> List로
+            return await MongoStore.Logs.Find(filter)
+                                        .SortByDescending(x => x.EndedAt)
+                                        .Limit(n)
+                                        .ToListAsync();
 
         }
 
