@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -9,7 +10,7 @@ using System.Threading.Tasks;
 namespace FishGame.Server
 {
     // 서버 본체
-    // 하는 일: UDP 7778 열기 -> TCP 7777 열기 -> 접속 받기 -> 세션 만들어서 맡기기 -> 세션 목록 관리
+    // 하는 일: DB 확인 -> UDP 7778 열기 -> TCP 7777 열기 -> 접속 받기 -> 세션 만들어서 맡기기 -> 세션 목록 관리
     public class GameServer
     {
         public const int TCP_PORT = 7777;
@@ -22,6 +23,9 @@ namespace FishGame.Server
         private Socket _listenSocket = null!;
         private readonly ConcurrentDictionary<int, ClientSession> _sessions = new();
         private int _nextSessionId = 0;
+
+        // 로그인 중인 계정 (DB 번호 -> 세션 번호). 같은 계정 중복 로그인 막기
+        private readonly ConcurrentDictionary<int, int> _online = new();
 
         public int SessionCount => _sessions.Count;
 
@@ -73,7 +77,19 @@ namespace FishGame.Server
         // 로그인한 사람 중 닉네임으로 찾기 (없으면 null). 난입에서 씀
         public ClientSession? FindByNickname(string nickname)
         {
-            return _sessions.Values.FirstOrDefault(s => s.IsLoggedIn && s.Nickname == nickname);
+            return _sessions.Values.FirstOrDefault(s => s.IsLoggedIn && s.HasNickname && s.Nickname == nickname);
+        }
+
+        // 로그인 중 표에 넣기. 이미 있으면(다른 창에서 로그인 중) false
+        public bool TryAddOnline(int dbId, int sessionId)
+        {
+            return _online.TryAdd(dbId, sessionId);
+        }
+
+        // 로그인 중 표에서 빼기 (그 세션이 넣은 것만)
+        public void RemoveOnline(int dbId, int sessionId)
+        {
+            _online.TryRemove(new KeyValuePair<int, int>(dbId, sessionId));
         }
     }
 }

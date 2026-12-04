@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
+using MySqlConnector;
 using Newtonsoft.Json;
 
 namespace FishGame.Server
@@ -12,12 +14,22 @@ namespace FishGame.Server
     // 흐름: RunAsync에서 패킷 받기 반복 -> HandlePacketAsync로 종류별 처리 -> 끊기면 Disconnect
     public class ClientSession
     {
-        public int Id { get; }
+        // 입력 길이 제한
+        private const int LOGIN_ID_MIN = 4;
+        private const int LOGIN_ID_MAX = 20;   // players.login_id VARCHAR(20)
+        private const int PASSWORD_MIN = 4;
+        private const int PASSWORD_MAX = 64;
+        private const int NICKNAME_MIN = 2;
+        private const int NICKNAME_MAX = 12;   // players.nickname VARCHAR(12)
+
+        public int Id { get; }   // 게임 안 번호 (세션 번호). STATE, 방, 패킷에 이 번호를 씀
 
         // 로그인 정보 (로그인 전에는 비어 있음)
         public bool IsLoggedIn { get; private set; }
+        public int DbId { get; private set; }                // players.player_id (클라에 안 보냄)
         public string LoginId { get; private set; } = "";
-        public string Nickname { get; private set; } = "";
+        public string Nickname { get; private set; } = "";   // 빈 문자열이면 아직 없음
+        public bool HasNickname => Nickname.Length > 0;
 
         // 들어가 있는 방 (없으면 null). Room이 넣고 뺌
         public Room? Room { get; set; }
@@ -81,8 +93,8 @@ namespace FishGame.Server
 
             int type = head?.Type ?? 0;
 
-            // 로그인 전에는 로그인 패킷만 받음
-            if (!IsLoggedIn && type != PacketType.LOGIN)
+            // 로그인 전에는 로그인, 가입만 받음
+            if (!IsLoggedIn && type != PacketType.LOGIN && type != PacketType.REGISTER)
             {
                 Console.WriteLine($"[경고] 세션 {Id} : 로그인 전 패킷 무시 (Type {type})");
                 return;
@@ -94,11 +106,34 @@ namespace FishGame.Server
                     await HandleLoginAsync(json);
                     break;
 
+                case PacketType.REGISTER:
+                    await HandleRegisterAsync(json);
+                    break;
+
+                case PacketType.CHECK_NICKNAME:
+                    await HandleCheckNicknameAsync(json);
+                    break;
+
+                case PacketType.CONFIRM_NICKNAME:
+                    await HandleConfirmNicknameAsync(json);
+                    break;
+
                 case PacketType.MATCH_REQ:
+                    // 방, 등수표가 닉네임으로 돌아가서 닉네임부터
+                    if (!HasNickname)
+                    {
+                        await SendFailAsync(PacketType.MATCH_RES, ResultCode.NicknameRequired);
+                        break;
+                    }
                     GameServer.Instance.Matchmaker.Request(this);
                     break;
 
                 case PacketType.DROP_IN:
+                    if (!HasNickname)
+                    {
+                        await SendFailAsync(PacketType.DROP_IN_RES, ResultCode.NicknameRequired);
+                        break;
+                    }
                     DropInPacket? drop = JsonConvert.DeserializeObject<DropInPacket>(json);
                     GameServer.Instance.Matchmaker.DropIn(this, drop?.TargetNickname ?? "");
                     break;
@@ -109,38 +144,229 @@ namespace FishGame.Server
             }
         }
 
-        // 로그인 (지금은 가짜: 아이디만 있으면 통과, DB는 9단계에서)
-        private async Task HandleLoginAsync(string json)
+        // 가입: 형식 검사 -> 비번 해시 -> INSERT (같은 아이디면 1062 -> IdAlreadyExists)
+        private async Task HandleRegisterAsync(string json)
         {
-            LoginPacket? req = JsonConvert.DeserializeObject<LoginPacket>(json);
-            var res = new LoginResPacket();
+            RegisterPacket? req = JsonConvert.DeserializeObject<RegisterPacket>(json);
+            var res = new ResponsePacket { Type = PacketType.REGISTER_RES };
+
+            string loginId = req?.LoginId.Trim() ?? "";
+            string password = req?.Password ?? "";
 
             // 1. 검사
             if (IsLoggedIn)
             {
                 res.Code = ResultCode.AlreadyLoggedIn;
             }
-            else if (req == null || req.LoginId.Trim().Length == 0)
+            else if (!IsValidLoginId(loginId) || !IsValidPassword(password))
             {
-                res.Code = ResultCode.WrongIdOrPassword;
+                res.Code = ResultCode.IdOrPasswordInvalid;
+            }
+            else if (Db.ConnectionString.Length == 0)
+            {
+                res.Code = ResultCode.DbUnavailable;   // dbsettings.json이 없음
             }
             else
             {
-                // 2. 통과 -> 로그인 상태로
-                IsLoggedIn = true;
-                LoginId = req.LoginId.Trim();
-                Nickname = LoginId;   // 닉네임 설정은 9단계에서. 지금은 아이디를 그대로 씀
+                // 2. 저장 (아이디 중복은 미리 찾지 않고 DB UNIQUE가 판단)
+                try
+                {
+                    int dbId = await PlayerRepository.CreateAsync(loginId, PasswordHasher.Hash(password));
 
-                res.Result = true;
-                res.Code = ResultCode.Ok;
-                res.PlayerId = Id;
-                res.Nickname = Nickname;
-
-                Console.WriteLine($"[로그인] 세션 {Id} : {Nickname}");
+                    res.Result = true;
+                    res.Code = ResultCode.Ok;
+                    Console.WriteLine($"[가입] {loginId} (DB 번호 {dbId})");
+                }
+                catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
+                {
+                    res.Code = ResultCode.IdAlreadyExists;
+                }
+                catch (MySqlException ex)
+                {
+                    res.Code = ResultCode.DbUnavailable;
+                    Console.WriteLine($"[DB] 가입 실패 ({ex.Number}) {ex.Message}");
+                }
             }
 
             // 3. 응답
             await SendAsync(res);
+        }
+
+        // 로그인: 아이디로 찾기 -> 비번 확인 -> 같은 계정 중복 확인 -> 로그인 상태로 -> 접속 시각
+        private async Task HandleLoginAsync(string json)
+        {
+            LoginPacket? req = JsonConvert.DeserializeObject<LoginPacket>(json);
+            var res = new LoginResPacket();
+
+            string loginId = req?.LoginId.Trim() ?? "";
+            string password = req?.Password ?? "";
+
+            // 1. 검사
+            if (IsLoggedIn)
+            {
+                res.Code = ResultCode.AlreadyLoggedIn;
+            }
+            else if (Db.ConnectionString.Length == 0)
+            {
+                res.Code = ResultCode.DbUnavailable;
+            }
+            else
+            {
+                try
+                {
+                    // 2. 아이디로 찾기 + 비번 확인 (아이디 없음, 비번 틀림을 같은 코드로)
+                    PlayerRecord? player = await PlayerRepository.FindByLoginIdAsync(loginId);
+
+                    if (player == null || !PasswordHasher.Verify(password, player.PasswordHash))
+                    {
+                        res.Code = ResultCode.WrongIdOrPassword;
+                    }
+                    // 3. 같은 계정이 다른 창에서 로그인 중인지 (확인과 넣기를 한 번에)
+                    else if (!GameServer.Instance.TryAddOnline(player.Id, Id))
+                    {
+                        res.Code = ResultCode.AlreadyLoggedIn;
+                    }
+                    else
+                    {
+                        // 4. 로그인 상태로
+                        IsLoggedIn = true;
+                        DbId = player.Id;
+                        LoginId = player.LoginId;
+                        Nickname = player.Nickname ?? "";
+
+                        res.Result = true;
+                        res.Code = ResultCode.Ok;
+                        res.PlayerId = Id;
+                        res.Nickname = player.Nickname;
+                    }
+                }
+                catch (MySqlException ex)
+                {
+                    res.Code = ResultCode.DbUnavailable;
+                    Console.WriteLine($"[DB] 로그인 실패 ({ex.Number}) {ex.Message}");
+                }
+            }
+
+            await SendAsync(res);
+            if (!res.Result) return;
+
+            string nick = HasNickname ? Nickname : "없음";
+            Console.WriteLine($"[로그인] 세션 {Id} : {LoginId} (DB 번호 {DbId}, 닉네임 {nick})");
+
+            // 5. 접속 시각 (실패해도 로그인은 그대로)
+            try
+            {
+                await PlayerRepository.TouchLoginAsync(DbId);
+            }
+            catch (MySqlException ex)
+            {
+                Console.WriteLine($"[DB] 접속 시각 기록 실패 ({ex.Number})");
+            }
+        }
+
+        // 닉네임 확인: 형식 -> 누가 쓰고 있나 (정하지는 않음)
+        private async Task HandleCheckNicknameAsync(string json)
+        {
+            NicknamePacket? req = JsonConvert.DeserializeObject<NicknamePacket>(json);
+            var res = new ResponsePacket { Type = PacketType.CHECK_NICKNAME_RES };
+
+            string nickname = req?.Nickname.Trim() ?? "";
+
+            if (!IsValidNickname(nickname))
+            {
+                res.Code = ResultCode.NicknameInvalid;
+            }
+            else
+            {
+                try
+                {
+                    bool taken = await PlayerRepository.NicknameExistsAsync(nickname);
+
+                    res.Result = !taken;
+                    res.Code = taken ? ResultCode.NicknameTaken : ResultCode.Ok;
+                }
+                catch (MySqlException ex)
+                {
+                    res.Code = ResultCode.DbUnavailable;
+                    Console.WriteLine($"[DB] 닉네임 확인 실패 ({ex.Number}) {ex.Message}");
+                }
+            }
+
+            await SendAsync(res);
+        }
+
+        // 닉네임 확정: 형식 -> UPDATE (아직 없을 때만, 같은 닉네임이면 1062 -> NicknameTaken)
+        private async Task HandleConfirmNicknameAsync(string json)
+        {
+            NicknamePacket? req = JsonConvert.DeserializeObject<NicknamePacket>(json);
+            var res = new ResponsePacket { Type = PacketType.CONFIRM_NICKNAME_RES };
+
+            string nickname = req?.Nickname.Trim() ?? "";
+
+            if (HasNickname)
+            {
+                res.Code = ResultCode.Unknown;   // 닉네임은 한 번만 정함
+            }
+            else if (!IsValidNickname(nickname))
+            {
+                res.Code = ResultCode.NicknameInvalid;
+            }
+            else
+            {
+                // 확인(CHECK)과 확정 사이에 누가 가져갈 수 있어서 여기서도 1062를 잡음
+                try
+                {
+                    if (await PlayerRepository.SetNicknameAsync(DbId, nickname))
+                    {
+                        Nickname = nickname;
+
+                        res.Result = true;
+                        res.Code = ResultCode.Ok;
+                        Console.WriteLine($"[닉네임] 세션 {Id} : {LoginId} -> {Nickname}");
+                    }
+                    else
+                    {
+                        res.Code = ResultCode.Unknown;   // 바뀐 줄 없음 (DB에는 이미 닉네임이 있었음)
+                    }
+                }
+                catch (MySqlException ex) when (ex.ErrorCode == MySqlErrorCode.DuplicateKeyEntry)
+                {
+                    res.Code = ResultCode.NicknameTaken;
+                }
+                catch (MySqlException ex)
+                {
+                    res.Code = ResultCode.DbUnavailable;
+                    Console.WriteLine($"[DB] 닉네임 저장 실패 ({ex.Number}) {ex.Message}");
+                }
+            }
+
+            await SendAsync(res);
+        }
+
+        // 아이디: 4~20자, 영어, 숫자, _ 만
+        private static bool IsValidLoginId(string loginId)
+        {
+            if (loginId.Length < LOGIN_ID_MIN || loginId.Length > LOGIN_ID_MAX) return false;
+            return loginId.All(c => char.IsAsciiLetterOrDigit(c) || c == '_');
+        }
+
+        // 비번: 4~64자
+        private static bool IsValidPassword(string password)
+        {
+            return password.Length >= PASSWORD_MIN && password.Length <= PASSWORD_MAX;
+        }
+
+        // 닉네임: 2~12자, 띄어쓰기와 , | 금지 (방 목록, 등수표를 , | 로 나누니까)
+        private static bool IsValidNickname(string nickname)
+        {
+            if (nickname.Length < NICKNAME_MIN || nickname.Length > NICKNAME_MAX) return false;
+            return !nickname.Any(c => char.IsWhiteSpace(c) || c == ',' || c == '|');
+        }
+
+        // 실패 응답 하나 보내기 (Result false + 이유)
+        private Task SendFailAsync(int type, ResultCode code)
+        {
+            return SendAsync(new ResponsePacket { Type = type, Code = code });
         }
 
         public async Task SendAsync(object packet)
@@ -173,7 +399,10 @@ namespace FishGame.Server
             GameServer.Instance.Matchmaker.Remove(this);
             GameServer.Instance.RemoveSession(Id);
 
-            string who = IsLoggedIn ? Nickname : "로그인 전";
+            // 로그인 중 표에서 빼기 (같은 계정으로 다시 로그인할 수 있게)
+            if (IsLoggedIn) GameServer.Instance.RemoveOnline(DbId, Id);
+
+            string who = !IsLoggedIn ? "로그인 전" : (HasNickname ? Nickname : LoginId);
             Console.WriteLine($"[퇴장] 세션 {Id} ({who}) | 현재 {GameServer.Instance.SessionCount}명");
         }
     }
