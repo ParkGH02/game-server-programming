@@ -148,8 +148,20 @@ namespace BattleArenaServer
                 //   2. await MatchLogRepository.InsertAsync(log);        ← TODO 2
                 //   3. 서버 로그 : "[로그] 3판 → MongoDB (사건 12개 · _id 6b09…)"
                 // ═══════════════════════════════════════
-                await Task.CompletedTask;
-                throw new NotImplementedException("TODO 5");
+                
+                //[내 코드]
+                // 1. 저장 큐의 판 기록 + MySQL 판 번호 -> 판 로그 문서
+                MatchLog log = MatchLog.From(m, matchId);
+
+                // 2. MongoDB에 넣기 (TODO 2)
+                await MatchLogRepository.InsertAsync(log);
+
+                // 3. 서버 로그 (넣고 나면 log.Id에 _id가 채워져 있음)
+                Console.WriteLine($"[로그] {m.RoundNo}판 → MongoDB (사건 {log.Events.Count}개 · _id {log.Id})");
+
+
+                //[교수님 코드]
+                //나랑 같음!
             }
             catch (NotImplementedException ex)
             {
