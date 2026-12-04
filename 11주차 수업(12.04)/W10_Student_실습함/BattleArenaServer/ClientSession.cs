@@ -316,8 +316,17 @@ namespace BattleArenaServer
                 //        LogPlayer me = recent[0].Players.Find(p => p.Nickname == nickname)!;
                 //        return $" · 지난 판 {me.Ranking}위 ({me.Score}점 · 보석 {me.Gems}개)";
                 // ═══════════════════════════════════════
-                await Task.CompletedTask;
-                throw new NotImplementedException("TODO 6");
+                
+                //[내 코드][교수님 코드]
+                // 1. 이 닉네임의 최근 판 1개 (TODO 3)
+                var recent = await MatchLogRepository.RecentByNicknameAsync(nickname, 1);
+
+                // 2. 판 기록이 없으면 빈 문자열
+                if (recent.Count == 0) return "";
+
+                // 3. 그 판의 players 중 내 것 찾아서 인사말 만들기
+                LogPlayer me = recent[0].Players.Find(p => p.Nickname == nickname)!;
+                return me == null ? "" : $" · 지난 판 {me.Ranking}위 ({me.Score}점 · 보석 {me.Gems}개)";
             }
             catch (Exception)
             {
