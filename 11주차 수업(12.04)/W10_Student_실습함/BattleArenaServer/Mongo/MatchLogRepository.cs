@@ -35,8 +35,17 @@ namespace BattleArenaServer
             //   ★ 넣고 나면 log.Id 에 MongoDB 가 만든 ObjectId 가 채워집니다 (MySQL 의 LastInsertedId 자리)
             //   ★ 같은 match_id 를 또 넣으면 MongoWriteException (DuplicateKey · 11000) — 8주차 1062 와 같음
             // ═══════════════════════════════════════
-            await Task.CompletedTask;
-            throw new NotImplementedException("TODO 2");
+            
+            //[내 코드]
+            // 1. 컬렉션 가져옴
+            IMongoCollection<MatchLog> logs = MongoStore.Logs;
+
+            // 2. 문서 하나 넣기
+            await logs.InsertOneAsync(log);
+
+
+            //[교수님 코드]
+            //await MongoStore.Logs.InsertOneAsync(log);
         }
 
         /// <summary>이 닉네임이 참가한 최근 판 n개 (최신부터)</summary>
@@ -60,6 +69,11 @@ namespace BattleArenaServer
             // ═══════════════════════════════════════
             await Task.CompletedTask;
             throw new NotImplementedException("TODO 3");
+            //[내 코드]
+
+
+            //[교수님 코드]
+
         }
 
         /// <summary>MySQL 판 번호로 판 로그 찾기 (없으면 null)</summary>
