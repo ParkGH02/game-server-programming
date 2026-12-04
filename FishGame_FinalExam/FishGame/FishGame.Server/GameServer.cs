@@ -19,6 +19,7 @@ namespace FishGame.Server
 
         public Matchmaker Matchmaker { get; } = new();
         public UdpServer Udp { get; } = new();
+        public SaveQueue Saves { get; } = new();
 
         private Socket _listenSocket = null!;
         private readonly ConcurrentDictionary<int, ClientSession> _sessions = new();
@@ -36,8 +37,9 @@ namespace FishGame.Server
 
         public async Task StartAsync()
         {
-            // 0. DB 연결 확인 (실패해도 서버는 켜짐)
+            // 0. DB 연결 확인 (실패해도 서버는 켜짐) + 저장 작업자 띄우기
             await Db.CheckAsync();
+            _ = Saves.RunAsync();
 
             // 1. UDP 열기 (받기는 따로 돎)
             Udp.Start();

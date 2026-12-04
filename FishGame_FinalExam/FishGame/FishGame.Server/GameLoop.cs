@@ -57,6 +57,9 @@ namespace FishGame.Server
             _startAt = DateTime.UtcNow.AddSeconds(WAIT_SECONDS);
             _endAt = _startAt.AddSeconds(RoundSeconds);
         }
+        
+        // 판 시작 시각 (대기 끝, 내 PC 시각). 결과 저장용 (DB created_at도 PC 시각이라 맞춤)
+        public DateTime StartedAt => _startAt.ToLocalTime();
 
         public void Start()
         {

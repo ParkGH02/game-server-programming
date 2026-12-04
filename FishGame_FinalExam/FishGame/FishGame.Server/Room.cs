@@ -5,7 +5,7 @@ using System.Linq;
 namespace FishGame.Server
 {
     // 방 1개
-    // 하는 일: 사람 넣기, 빼기 -> 방 사람들에게 알리기 -> 판 끝나면 결과 보내고 비우기
+    // 하는 일: 사람 넣기, 빼기 -> 방 사람들에게 알리기 -> 판 끝나면 결과 보내고 저장 요청하고 비우기
     // 사람 목록은 Matchmaker의 lock 안에서만 바뀜. 판 안 위치, 점수는 GameLoop가 따로 가짐
     public class Room
     {
@@ -86,7 +86,7 @@ namespace FishGame.Server
             Loop.Stop();
         }
 
-        // 판 끝: 점수 순위 -> GAME_END -> 모두 방에서 빼기 (다시 M 가능)
+        // 판 끝: 점수 순위 -> GAME_END -> 결과 저장 요청 -> 모두 방에서 빼기 (다시 M 가능)
         // EndRoom을 거쳐 틱 스레드에서 불림 -> GameLoop 점수를 바로 읽어도 됨
         public void End(EndReason reason)
         {
@@ -113,7 +113,13 @@ namespace FishGame.Server
                 Board = string.Join("|", lines),
             });
 
-            // 3. 모두 빼기
+            // 3. 결과 저장 요청 (큐에 넣기만, DB 저장은 SaveQueue 작업자가)
+            if (ranked.Count > 0)
+            {
+                GameServer.Instance.Saves.Enqueue(MakeRecord(reason, ranked));
+            }
+
+            // 4. 모두 빼기
             foreach (ClientSession s in _members)
             {
                 s.Room = null;
@@ -131,6 +137,37 @@ namespace FishGame.Server
             {
                 _ = s.SendAsync(packet);
             }
+        }
+
+        // 판 결과 -> 저장할 기록 (등수는 ranked 순서 그대로, 끝까지 남은 사람만)
+        private GameRecord MakeRecord(EndReason reason, List<Player> ranked)
+        {
+            var record = new GameRecord
+            {
+                RoomId = Id,
+                StartedAt = Loop.StartedAt,
+                EndedAt = DateTime.Now,
+                Reason = reason,
+            };
+
+            for (int i = 0; i < ranked.Count; i++)
+            {
+                Player p = ranked[i];
+
+                record.Entries.Add(new GameEntry
+                {
+                    DbId = p.Session.DbId,
+                    Nickname = p.Session.Nickname,
+                    FinalScore = p.Score,
+                    Ranking = i + 1,
+                    Kills = p.Kills,
+                    Deaths = p.Deaths,
+                    ItemsEaten = p.ItemsEaten,
+                    BestScore = p.BestScore,
+                });
+            }
+
+            return record;
         }
 
         private MatchedPacket MakeMatched()
