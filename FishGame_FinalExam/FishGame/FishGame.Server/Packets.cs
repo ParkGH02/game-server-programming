@@ -51,6 +51,7 @@
         WrongIdOrPassword = 10,
         IdAlreadyExists = 11,
         AlreadyLoggedIn = 12,
+        IdOrPasswordInvalid = 13,   // 가입할 때 아이디나 비번 형식이 틀림
 
         NicknameTaken = 20,
         NicknameInvalid = 21,   // 비었거나 너무 김
@@ -94,6 +95,21 @@
         public string Password { get; set; } = "";
     }
 
+    // 가입 (응답은 ResponsePacket, Type = REGISTER_RES)
+    public class RegisterPacket : PacketBase
+    {
+        public RegisterPacket() { Type = PacketType.REGISTER; }
+        public string LoginId { get; set; } = "";
+        public string Password { get; set; } = "";
+    }
+
+    // 닉네임 확인 / 확정. Type은 보낼 때 CHECK_NICKNAME 또는 CONFIRM_NICKNAME으로 정함
+    // (응답은 ResponsePacket, Type = CHECK_NICKNAME_RES 또는 CONFIRM_NICKNAME_RES)
+    public class NicknamePacket : PacketBase
+    {
+        public string Nickname { get; set; } = "";
+    }
+
     // 친구가 있는 방으로 들어가기 (응답은 ResponsePacket, Type = DROP_IN_RES)
     public class DropInPacket : PacketBase
     {
@@ -106,7 +122,7 @@
     public class LoginResPacket : ResponsePacket
     {
         public LoginResPacket() { Type = PacketType.LOGIN_RES; }
-        public int PlayerId { get; set; }
+        public int PlayerId { get; set; }       // 게임 안 번호 (세션 번호). DB 번호는 안 보냄
         public string? Nickname { get; set; }   // null이면 닉네임 아직 없음
     }
 
