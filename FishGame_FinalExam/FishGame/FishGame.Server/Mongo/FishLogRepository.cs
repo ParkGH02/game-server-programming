@@ -15,5 +15,24 @@ namespace FishGame.Server
         {
             await MongoStore.Logs.InsertOneAsync(log);
         }
+
+        // 이 닉네임이 나온 최근 판 count개 (최신순, 없으면 빈 List)
+        // "players.nickname" = players 배열 안의 nickname. 배열 중 하나라도 맞으면 그 문서
+        // 인덱스 ix_player_recent(players.nickname, ended_at 내림차순)로 바로 찾음
+        public static async Task<List<FishLog>> RecentByNicknameAsync(string nickname, int count)
+        {
+            var filter = Builders<FishLog>.Filter.Eq("players.nickname", nickname);
+
+            return await MongoStore.Logs.Find(filter)
+                                        .SortByDescending(x => x.EndedAt)
+                                        .Limit(count)
+                                        .ToListAsync();
+        }
+
+        // 판 번호로 하나 (없으면 null). 인덱스 uq_gid
+        public static async Task<FishLog?> FindByGidAsync(int gid)
+        {
+            return await MongoStore.Logs.Find(x => x.Gid == gid).FirstOrDefaultAsync();
+        }
     }
 }

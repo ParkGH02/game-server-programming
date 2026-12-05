@@ -51,6 +51,10 @@ namespace FishGame.Server
             _listenSocket.Listen(100);
             Console.WriteLine($"[TCP] 포트 {TCP_PORT} 대기 중...");
 
+            // 서버 창 명령 (log, replay). 입력은 따로 기다림
+            _ = ServerConsole.RunAsync();
+            Console.WriteLine("[명령] log 닉네임 / replay 판번호");
+
             // 3. 접속 받기 (끝날 때까지 반복)
             while (true)
             {
