@@ -11,6 +11,7 @@ namespace FishGame.Server
     // 틱 순서: 들어오고 나간 사람 반영 -> 아이템 채우기 -> (대기 중이면 위치만 알림)
     //          -> 걸음 -> 먹기 -> 잡아먹기 -> 부활 -> 목표 점수, 시간 끝 확인 -> STATE, ITEMS 알리기
     // 판 안 사람(_players), 아이템(_items)은 이 틱 스레드만 건드림. 다른 스레드는 큐에 넣기만 -> lock 없음
+    // 판 안 사건(아이템, 잡아먹기, 부활, 1등 바뀜, 난입, 나감)은 _events에 모아 두고, 판이 끝나면 MongoDB 판 로그로 저장
     public class GameLoop
     {
         public const int TICK_MS = 33;
@@ -52,13 +53,17 @@ namespace FishGame.Server
 
         private readonly Random _random = new();
 
+        // 판 안 사건 (틱 스레드만 씀). 판이 끝나면 Room.End가 GameRecord에 넘김
+        private readonly List<LogEvent> _events = new();
+        private int _leaderId = 0;   // 지금 1등 (게임 안 번호, 0이면 없음)
+
         public GameLoop(Room room)
         {
             _room = room;
             _startAt = DateTime.UtcNow.AddSeconds(WAIT_SECONDS);
             _endAt = _startAt.AddSeconds(RoundSeconds);
         }
-        
+
         // 판 시작 시각 (대기 끝, 내 PC 시각). 결과 저장용 (DB created_at도 PC 시각이라 맞춤)
         public DateTime StartedAt => _startAt.ToLocalTime();
 
@@ -82,6 +87,9 @@ namespace FishGame.Server
         {
             _leaves.Enqueue(session);
         }
+
+        // 판 안 사건 (Room.End에서 씀. 판이 끝난 뒤라 더 안 바뀜)
+        public List<LogEvent> Events => _events;
 
         // 점수 높은 순 (Room.End에서 씀. Room.End는 EndRoom을 거쳐 틱 스레드에서 불림)
         public List<Player> GetRanking()
@@ -140,11 +148,12 @@ namespace FishGame.Server
                 Console.WriteLine($"[판] {_room.Id}번 방 시작 | {RoundSeconds}초, 목표 {GoalScore}점");
             }
 
-            // 3. 걸음 -> 먹기 -> 잡아먹기 -> 부활
+            // 3. 걸음 -> 먹기 -> 잡아먹기 -> 부활 -> 1등 바뀜 확인
             MovePlayers();
             EatItems();
             CheckKills(now);
             RespawnPlayers(now);
+            CheckLeader();
 
             // 4. 끝 확인: 목표 점수 먼저, 그다음 시간
             if (_players.Values.Any(p => p.Score >= GoalScore))
@@ -170,11 +179,14 @@ namespace FishGame.Server
                 s.MoveQueue.Clear();   // 지난 판에서 남은 입력은 버림
                 (int x, int y) = RandomCell();
                 _players[s.Id] = new Player(s, x, y);
+
+                // 판 진행 중에 들어온 사람만 사건으로 (처음 모인 사람은 판 시작 전)
+                if (_started) AddEvent("join", s.Nickname, x: x, y: y);
             }
 
             while (_leaves.TryDequeue(out ClientSession? s))
             {
-                _players.Remove(s.Id);
+                if (_players.Remove(s.Id) && _started) AddEvent("leave", s.Nickname);
             }
         }
 
@@ -250,6 +262,7 @@ namespace FishGame.Server
                         Score = p.Score,
                     });
 
+                    AddEvent("item", p.Session.Nickname, x: item.X, y: item.Y, score: p.Score);
                     Console.WriteLine($"[판] {_room.Id}번 방 : {p.Session.Nickname} 아이템 먹음 | {p.Score}점");
                 }
             }
@@ -279,15 +292,16 @@ namespace FishGame.Server
                     // 부활 직후 무적이면 못 먹음
                     if (now < small.SafeUntil) continue;
 
-                    if (big.CoverRatio(small) < KILL_COVER) continue;
+                    double cover = big.CoverRatio(small);
+                    if (cover < KILL_COVER) continue;
 
-                    Kill(big, small, now);
+                    Kill(big, small, cover, now);
                 }
             }
         }
 
         // 잡아먹기: 먹은 쪽 +KILL_SCORE -> 먹힌 쪽 0점, 죽음 -> 모두에게 KILL
-        private void Kill(Player killer, Player dead, DateTime now)
+        private void Kill(Player killer, Player dead, double cover, DateTime now)
         {
             killer.AddScore(KILL_SCORE);
             killer.Kills++;
@@ -305,6 +319,8 @@ namespace FishGame.Server
                 Gained = KILL_SCORE,
             });
 
+            AddEvent("kill", killer.Session.Nickname, target: dead.Session.Nickname,
+                x: dead.X, y: dead.Y, score: killer.Score, cover: Math.Round(cover, 2));
             Console.WriteLine($"[판] {_room.Id}번 방 : {killer.Session.Nickname} -> {dead.Session.Nickname} 잡아먹음 | +{KILL_SCORE}점");
         }
 
@@ -328,8 +344,42 @@ namespace FishGame.Server
                     Y = p.Y,
                 });
 
+                AddEvent("respawn", p.Session.Nickname, x: p.X, y: p.Y);
                 Console.WriteLine($"[판] {_room.Id}번 방 : {p.Session.Nickname} 부활 ({p.X},{p.Y}) | {SAFE_SECONDS}초 무적");
             }
+        }
+
+        // 1등이 바뀌었으면 사건으로 (점수 0이면 1등 아님, 같은 점수면 원래 1등 그대로)
+        private void CheckLeader()
+        {
+            Player? top = _players.Values.OrderByDescending(p => p.Score).FirstOrDefault();
+            if (top == null || top.Score == 0 || top.Id == _leaderId) return;
+
+            // 원래 1등이 같은 점수로 아직 있으면 안 바뀜
+            if (_players.TryGetValue(_leaderId, out Player? old) && old.Score >= top.Score) return;
+
+            _leaderId = top.Id;
+            AddEvent("lead", top.Session.Nickname, score: top.Score);
+        }
+
+        // 사건 하나 추가 (t = 판 시작부터 몇 초, 소수 첫째 자리)
+        // 안 쓰는 칸은 null로 두면 문서에 안 들어감
+        private void AddEvent(string type, string who, string? target = null,
+            int? x = null, int? y = null, int? score = null, double? cover = null)
+        {
+            double t = Math.Round((DateTime.UtcNow - _startAt).TotalSeconds, 1);
+
+            _events.Add(new LogEvent
+            {
+                T = t,
+                Type = type,
+                Who = who,
+                Target = target,
+                X = x,
+                Y = y,
+                Score = score,
+                Cover = cover,
+            });
         }
 
         // STATE|AckSeq|id,x,y,점수|... (살아 있는 사람만), ITEMS|아이템id,x,y|...

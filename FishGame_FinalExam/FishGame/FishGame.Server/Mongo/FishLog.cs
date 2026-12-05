@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 
@@ -20,6 +21,30 @@ namespace FishGame.Server
         [BsonElement("end_reason")] public string EndReason { get; set; } = "";   // "TimeOver", "ScoreReached"
         [BsonElement("players")] public List<LogPlayer> Players { get; set; } = new();
         [BsonElement("events")] public List<LogEvent> Events { get; set; } = new();
+
+        // 저장 큐의 판 기록 + MySQL 판 번호 -> 판 로그 문서
+        public static FishLog From(GameRecord game, int gid)
+        {
+            return new FishLog
+            {
+                Gid = gid,
+                RoomId = game.RoomId,
+                StartedAt = game.StartedAt.ToUniversalTime(),
+                EndedAt = game.EndedAt.ToUniversalTime(),
+                EndReason = game.Reason.ToString(),
+                Players = game.Entries.Select(e => new LogPlayer
+                {
+                    DbId = e.DbId,
+                    Nickname = e.Nickname,
+                    Score = e.FinalScore,
+                    Ranking = e.Ranking,
+                    Kills = e.Kills,
+                    Deaths = e.Deaths,
+                    Items = e.ItemsEaten,
+                }).ToList(),
+                Events = game.Events,
+            };
+        }
     }
 
     // 판 결과 중 한 사람

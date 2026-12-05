@@ -139,7 +139,7 @@ namespace FishGame.Server
             }
         }
 
-        // 판 결과 -> 저장할 기록 (등수는 ranked 순서 그대로, 끝까지 남은 사람만)
+        // 판 결과 -> 저장할 기록 (등수는 ranked 순서 그대로, 끝까지 남은 사람만, 판 안 사건 포함)
         private GameRecord MakeRecord(EndReason reason, List<Player> ranked)
         {
             var record = new GameRecord
@@ -148,6 +148,7 @@ namespace FishGame.Server
                 StartedAt = Loop.StartedAt,
                 EndedAt = DateTime.Now,
                 Reason = reason,
+                Events = Loop.Events,
             };
 
             for (int i = 0; i < ranked.Count; i++)

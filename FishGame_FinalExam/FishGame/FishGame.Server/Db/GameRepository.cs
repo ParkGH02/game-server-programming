@@ -18,7 +18,7 @@ namespace FishGame.Server
         public int BestScore { get; set; }         // 이번 판 죽기 전 최대 점수
     }
 
-    // 판 하나 (games 한 줄 + game_records 여러 줄)
+    // 판 하나 (games 한 줄 + game_records 여러 줄 + MongoDB 판 로그)
     public class GameRecord
     {
         public int RoomId { get; set; }
@@ -26,6 +26,7 @@ namespace FishGame.Server
         public DateTime EndedAt { get; set; }
         public EndReason Reason { get; set; }
         public List<GameEntry> Entries { get; set; } = new();
+        public List<LogEvent> Events { get; set; } = new();   // 판 안 사건 (MongoDB 판 로그로만 저장, MySQL에는 안 넣음)
     }
 
     // 판 결과 저장
