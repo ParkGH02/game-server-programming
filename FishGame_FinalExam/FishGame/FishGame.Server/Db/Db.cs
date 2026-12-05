@@ -14,6 +14,7 @@ namespace FishGame.Server
         private const string SETTINGS_FILE = "dbsettings.json";
 
         public static string ConnectionString { get; private set; } = "";
+        public static string MongoConfig { get; private set; } = "";   // 10단계 MongoDB (없으면 빈 문자열)
 
         // 시작할 때 연결 확인에 성공했나 (실패면 로그인, 가입을 막음)
         public static bool IsAvailable { get; private set; }
@@ -21,6 +22,7 @@ namespace FishGame.Server
         private class Settings
         {
             public string ConnectionString { get; set; } = "";
+            public string Mongo { get; set; } = "";
         }
 
         // 설정 파일 읽기 (실행 폴더에 있어야 함)
@@ -38,6 +40,7 @@ namespace FishGame.Server
 
             Settings? s = JsonConvert.DeserializeObject<Settings>(File.ReadAllText(path));
             ConnectionString = s?.ConnectionString ?? "";
+            MongoConfig = s?.Mongo ?? "";
             return ConnectionString.Length > 0;
         }
 
