@@ -34,6 +34,7 @@ namespace FishGame.Server
                 _members.Add(s);
                 s.Room = this;
                 Loop.AddPlayer(s);
+                PresenceCache.SetRoom(s.Nickname, Id);   // Redis 접속표 (기다리지 않음)
             }
 
             Broadcast(MakeMatched());
@@ -56,6 +57,7 @@ namespace FishGame.Server
             _members.Add(session);
             session.Room = this;
             Loop.AddPlayer(session);
+            PresenceCache.SetRoom(session.Nickname, Id);
 
             _ = session.SendAsync(MakeMatched());
             _ = session.SendAsync(Loop.MakeStartPacket());
@@ -69,6 +71,7 @@ namespace FishGame.Server
             if (!_members.Remove(session)) return;
             session.Room = null;
             Loop.RemovePlayer(session);
+            PresenceCache.ClearRoom(session.Nickname);
 
             Broadcast(new RoomMemberPacket
             {
@@ -123,6 +126,7 @@ namespace FishGame.Server
             foreach (ClientSession s in _members)
             {
                 s.Room = null;
+                PresenceCache.ClearRoom(s.Nickname);
             }
             _members.Clear();
 

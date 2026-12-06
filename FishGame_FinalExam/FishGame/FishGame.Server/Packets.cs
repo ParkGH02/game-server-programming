@@ -1,7 +1,7 @@
 ﻿namespace FishGame.Server
 {
     // TCP 패킷 번호
-    // 1~9 요청, 11~19 응답(요청+10), 20번대 방, 30번대 판 진행, 40번대 판 안 사건, 50번대 전적
+    // 1~9 요청, 11~19 응답(요청+10), 20번대 방, 30번대 판 진행, 40번대 판 안 사건, 50번대 전적, 60번대 접속 중 목록
     public static class PacketType
     {
         // 요청
@@ -43,6 +43,10 @@
 
         // 전적
         public const int HISTORY = 50;      // 방금 끝난 판 1개
+
+        // 접속 중 목록 (1~9 요청 자리가 다 차서 60번대로. 요청 60, 응답 61)
+        public const int ONLINE_REQ = 60;
+        public const int ONLINE_RES = 61;
     }
 
     // 응답 결과
@@ -154,6 +158,15 @@
         public int MyScore { get; set; }
         public long Total { get; set; }            // 랭킹에 있는 사람 수
         public string Source { get; set; } = "";   // 어디서 읽었나 "Redis" / "MySQL" (테스트)
+    }
+
+    // 접속 중 목록 (요청은 PacketBase, Type = ONLINE_REQ)
+    public class OnlineResPacket : ResponsePacket
+    {
+        public OnlineResPacket() { Type = PacketType.ONLINE_RES; }
+
+        public string Users { get; set; } = "";    // "닉네임,방번호|..." 방번호 0 = 대기실
+        public string Source { get; set; } = "";   // 어디서 읽었나 "Redis" / "메모리" (테스트)
     }
 
     // 방에 들어감 (나 포함 방 사람 전체)

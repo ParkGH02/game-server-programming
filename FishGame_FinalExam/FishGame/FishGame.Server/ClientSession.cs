@@ -150,6 +150,10 @@ namespace FishGame.Server
                     await HandleRankingAsync();
                     break;
 
+                case PacketType.ONLINE_REQ:
+                    await HandleOnlineAsync();
+                    break;
+
                 default:
                     Console.WriteLine($"[수신] 세션 {Id} : Type {type} (아직 처리 안 함)");
                     break;
@@ -265,6 +269,9 @@ namespace FishGame.Server
             string nick = HasNickname ? Nickname : "없음";
             Console.WriteLine($"[로그인] 세션 {Id} : {LoginId} (DB 번호 {DbId}, 닉네임 {nick})");
 
+            // Redis 접속표 (닉네임 없으면 안 넣음, 기다리지 않음)
+            PresenceCache.SetOnline(Nickname);
+
             // 5. 접속 시각 (실패해도 로그인은 그대로)
             try
             {
@@ -335,6 +342,7 @@ namespace FishGame.Server
                         res.Result = true;
                         res.Code = ResultCode.Ok;
                         Console.WriteLine($"[닉네임] 세션 {Id} : {LoginId} -> {Nickname}");
+                        PresenceCache.SetOnline(Nickname);
                     }
                     else
                     {
@@ -434,6 +442,40 @@ namespace FishGame.Server
             await SendAsync(res);
         }
 
+        // 접속 중 목록: Redis(사본) 먼저, 끊겼거나 실패하면 서버 메모리(원본)에서
+        private async Task HandleOnlineAsync()
+        {
+            var res = new OnlineResPacket();
+            List<PresenceCache.Entry>? list = null;
+
+            // 1. Redis
+            if (RedisStore.IsAvailable)
+            {
+                try
+                {
+                    list = await PresenceCache.ListAsync();
+                    res.Source = "Redis";
+                }
+                catch (Exception ex) when (ex is RedisException || ex is TimeoutException)
+                {
+                    Console.WriteLine($"[접속표] Redis에서 못 읽음 ({ex.GetType().Name}) -> 메모리에서 읽음");
+                }
+            }
+
+            // 2. 메모리 (Redis가 끊겼거나 위에서 실패)
+            if (list == null)
+            {
+                list = GameServer.Instance.OnlineList();
+                res.Source = "메모리";
+            }
+
+            res.Users = string.Join("|", list.Select(e => $"{e.Nickname},{e.RoomId}"));
+            res.Result = true;
+            res.Code = ResultCode.Ok;
+
+            await SendAsync(res);
+        }
+
         // 랭킹 결과를 패킷에 담기 (Redis, MySQL 같은 모양)
         private static void FillRanking(RankingResPacket res, List<RankRow> top, RankRow? me, long total, string source)
         {
@@ -505,6 +547,9 @@ namespace FishGame.Server
 
             // 로그인 중 표에서 빼기 (같은 계정으로 다시 로그인할 수 있게)
             if (IsLoggedIn) GameServer.Instance.RemoveOnline(DbId, Id);
+
+            // Redis 접속표에서 빼기 (기다리지 않음)
+            if (IsLoggedIn) PresenceCache.SetOffline(Nickname);
 
             string who = !IsLoggedIn ? "로그인 전" : (HasNickname ? Nickname : LoginId);
             Console.WriteLine($"[퇴장] 세션 {Id} ({who}) | 현재 {GameServer.Instance.SessionCount}명");

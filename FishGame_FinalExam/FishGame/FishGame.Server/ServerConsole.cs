@@ -14,6 +14,7 @@ namespace FishGame.Server
     //   replay 판번호  그 판에서 일어난 일 (MongoDB)
     //   rank           랭킹 TOP 10 (Redis와 MySQL 둘 다, 걸린 시간 비교)
     //   rebuild        Redis 랭킹을 MySQL에서 다시 채우기
+    //   who            접속 중 목록 (Redis와 메모리 둘 다, 같은지 비교)
     // 입력 기다리기(ReadLine)는 Task.Run으로 따로 -> 접속 받기, 틱을 안 막음
     public static class ServerConsole
     {
@@ -47,9 +48,13 @@ namespace FishGame.Server
                     if (RedisStore.IsAvailable) await RankingCache.SyncAsync("rebuild 명령");
                     else Console.WriteLine("  Redis 연결 안 됨");
                 }
+                else if (cmd == "who")
+                {
+                    await PrintWhoAsync();
+                }
                 else if (cmd.Length > 0)
                 {
-                    Console.WriteLine("  명령 : log 닉네임 (최근 판) / replay 판번호 (판 다시 보기) / rank (랭킹) / rebuild (랭킹 다시 채우기)");
+                    Console.WriteLine("  명령 : log 닉네임 (최근 판) / replay 판번호 (판 다시 보기) / rank (랭킹) / rebuild (랭킹 다시 채우기) / who (접속 중)");
                 }
             }
         }
@@ -164,6 +169,49 @@ namespace FishGame.Server
             catch (MySqlException ex)
             {
                 Console.WriteLine($"  MySQL에서 못 읽음 ({ex.Number})");
+            }
+        }
+
+        // who : 접속 중 목록을 Redis(사본)와 메모리(원본)에서 각각 -> 같은지 비교
+        private static async Task PrintWhoAsync()
+        {
+            // 1. Redis
+            if (RedisStore.IsAvailable)
+            {
+                try
+                {
+                    List<PresenceCache.Entry> redis = await PresenceCache.ListAsync();
+                    Console.WriteLine($"  -- 접속 중 {redis.Count}명 (Redis) --");
+                    PrintEntries(redis);
+                }
+                catch (Exception ex) when (ex is RedisException || ex is TimeoutException)
+                {
+                    Console.WriteLine($"  Redis에서 못 읽음 ({ex.GetType().Name})");
+                }
+            }
+            else
+            {
+                Console.WriteLine("  Redis 연결 안 됨");
+            }
+
+            // 2. 메모리 (원본)
+            List<PresenceCache.Entry> memory = GameServer.Instance.OnlineList();
+            Console.WriteLine($"  -- 접속 중 {memory.Count}명 (메모리) --");
+            PrintEntries(memory);
+        }
+
+        private static void PrintEntries(List<PresenceCache.Entry> list)
+        {
+            if (list.Count == 0)
+            {
+                Console.WriteLine("  아무도 없음");
+                return;
+            }
+
+            foreach (PresenceCache.Entry e in list)
+            {
+                string where = e.RoomId > 0 ? $"{e.RoomId}번 방" : "대기실";
+                Console.WriteLine($"  {e.Nickname}  {where}");
             }
         }
 

@@ -13,7 +13,7 @@ namespace FishGame.TestClient
 {
     // 콘솔 테스트 클라이언트
     // 흐름: 접속 -> 아이디/비번 입력 -> 받은 패킷 출력 + 키 눌러서 패킷 보내기
-    // TCP: 가입, 로그인, 닉네임, 전적, 랭킹, 매칭, 난입, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
+    // TCP: 가입, 로그인, 닉네임, 전적, 랭킹, 접속 중 목록, 매칭, 난입, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
     internal class Program
     {
         private const string SERVER_IP = "127.0.0.1";
@@ -82,7 +82,7 @@ namespace FishGame.TestClient
 
             // 4. 키 입력
             Console.WriteLine("L : 로그인 / R : 가입 / I : 아이디, 비번 다시 입력 / N : 닉네임 정하기");
-            Console.WriteLine("M : 매칭 요청 / J : 난입 / H : 내 전적 / T : 랭킹 / WASD : 이동 / Q : 종료");
+            Console.WriteLine("M : 매칭 요청 / J : 난입 / H : 내 전적 / T : 랭킹 / O : 접속 중 / WASD : 이동 / Q : 종료");
             while (true)
             {
                 ConsoleKey key = Console.ReadKey(true).Key;
@@ -125,6 +125,11 @@ namespace FishGame.TestClient
                     case ConsoleKey.T:
                         await PacketHelper.SendAsync(_socket, new PacketBase { Type = PacketType.RANKING_REQ });
                         Console.WriteLine("[보냄] RANKING_REQ");
+                        break;
+
+                    case ConsoleKey.O:
+                        await PacketHelper.SendAsync(_socket, new PacketBase { Type = PacketType.ONLINE_REQ });
+                        Console.WriteLine("[보냄] ONLINE_REQ");
                         break;
 
                     case ConsoleKey.M:
@@ -264,6 +269,18 @@ namespace FishGame.TestClient
                     string mine = ranking.MyRank > 0 ? $"{ranking.MyRank}등 ({ranking.MyScore}점)" : "아직 없음 (한 판 하면 들어감)";
                     Console.WriteLine($"[랭킹] 전체 {ranking.Total}명 | 내 순위 {mine} | {ranking.Source}에서 읽음");
                     Console.WriteLine(RankText(ranking.Top));
+                    break;
+
+                case PacketType.ONLINE_RES:
+                    OnlineResPacket? online = JsonConvert.DeserializeObject<OnlineResPacket>(json);
+                    if (online == null || !online.Result)
+                    {
+                        Console.WriteLine($"[접속 중] 실패 : {online?.Code}");
+                        break;
+                    }
+
+                    Console.WriteLine($"[접속 중] {online.Source}에서 읽음 | J로 게임 중인 친구 방에 들어갈 수 있음");
+                    Console.WriteLine(OnlineText(online.Users));
                     break;
 
                 case PacketType.MATCH_RES:
@@ -602,6 +619,28 @@ namespace FishGame.TestClient
 
                 if (text.Length > 0) text += "\n";
                 text += $"  {parts[0]}등 {parts[1]} {parts[2]}점{me}";
+            }
+
+            return text;
+        }
+
+        // "물고기1,1|물고기2,0" -> 한 줄에 한 명씩 (방번호 0 = 대기실), 나는 "<- 나" 표시
+        private static string OnlineText(string users)
+        {
+            if (users.Length == 0) return "  (아무도 없음)";
+
+            string text = "";
+
+            foreach (string one in users.Split('|'))
+            {
+                string[] parts = one.Split(',');
+                if (parts.Length < 2 || !int.TryParse(parts[1], out int roomId)) continue;
+
+                string where = roomId > 0 ? $"게임 중 ({roomId}번 방)" : "대기실";
+                string me = parts[0] == _myNickname ? "  <- 나" : "";
+
+                if (text.Length > 0) text += "\n";
+                text += $"  {parts[0]}  {where}{me}";
             }
 
             return text;

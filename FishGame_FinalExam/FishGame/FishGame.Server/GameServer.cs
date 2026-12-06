@@ -46,6 +46,10 @@ namespace FishGame.Server
             await RankingCache.SyncAsync("서버 시작");
             RedisStore.Reconnected += () => _ = RankingCache.SyncAsync("Redis 다시 연결");
 
+            // 접속표: 시작 때 지난번에 남은 것 지우기, Redis가 다시 붙으면 메모리로 다시 채움
+            await PresenceCache.SyncAsync("서버 시작");
+            RedisStore.Reconnected += () => _ = PresenceCache.SyncAsync("Redis 다시 연결");
+
             _ = Saves.RunAsync();
 
             // 1. UDP 열기 (받기는 따로 돎)
@@ -57,9 +61,9 @@ namespace FishGame.Server
             _listenSocket.Listen(100);
             Console.WriteLine($"[TCP] 포트 {TCP_PORT} 대기 중...");
 
-            // 서버 창 명령 ((log, replay, rank, rebuild)). 입력은 따로 기다림
+            // 서버 창 명령 (log, replay, rank, rebuild, who). 입력은 따로 기다림
             _ = ServerConsole.RunAsync();
-            Console.WriteLine("[명령] log 닉네임 / replay 판번호 / rank / rebuild");
+            Console.WriteLine("[명령] log 닉네임 / replay 판번호 / rank / rebuild / who");
 
             // 3. 접속 받기 (끝날 때까지 반복)
             while (true)
@@ -91,6 +95,17 @@ namespace FishGame.Server
         public ClientSession? FindByNickname(string nickname)
         {
             return _sessions.Values.FirstOrDefault(s => s.IsLoggedIn && s.HasNickname && s.Nickname == nickname);
+        }
+
+        // 접속 중 목록 (로그인 + 닉네임 있는 사람, 닉네임 순). 방에 있으면 방 번호, 없으면 0
+        // 접속표의 원본. Redis가 죽었을 때 대신 쓰고, Redis를 다시 채울 때도 씀
+        public List<PresenceCache.Entry> OnlineList()
+        {
+            return _sessions.Values
+                .Where(s => s.IsLoggedIn && s.HasNickname && !s.IsClosed)
+                .OrderBy(s => s.Nickname, StringComparer.Ordinal)
+                .Select(s => new PresenceCache.Entry { Nickname = s.Nickname, RoomId = s.Room?.Id ?? 0 })
+                .ToList();
         }
 
         // 로그인 중 표에 넣기. 이미 있으면(다른 창에서 로그인 중) false
