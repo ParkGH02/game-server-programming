@@ -4,16 +4,21 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using MongoDB.Driver;
+using MySqlConnector;
+using StackExchange.Redis;
 
 namespace FishGame.Server
 {
     // 서버 창 명령
     //   log 닉네임     그 사람이 나온 최근 판 5개 (MongoDB)
     //   replay 판번호  그 판에서 일어난 일 (MongoDB)
+    //   rank           랭킹 TOP 10 (Redis와 MySQL 둘 다, 걸린 시간 비교)
+    //   rebuild        Redis 랭킹을 MySQL에서 다시 채우기
     // 입력 기다리기(ReadLine)는 Task.Run으로 따로 -> 접속 받기, 틱을 안 막음
     public static class ServerConsole
     {
         private const int LOG_COUNT = 5;
+        private const int RANK_COUNT = 10;
 
         public static async Task RunAsync()
         {
@@ -33,9 +38,18 @@ namespace FishGame.Server
                     if (int.TryParse(cmd.Substring(7).Trim(), out int gid)) await PrintReplayAsync(gid);
                     else Console.WriteLine("  사용법 : replay 판번호 (예 : replay 3)");
                 }
+                else if (cmd == "rank")
+                {
+                    await PrintRankAsync();
+                }
+                else if (cmd == "rebuild")
+                {
+                    if (RedisStore.IsAvailable) await RankingCache.SyncAsync("rebuild 명령");
+                    else Console.WriteLine("  Redis 연결 안 됨");
+                }
                 else if (cmd.Length > 0)
                 {
-                    Console.WriteLine("  명령 : log 닉네임 (최근 판) / replay 판번호 (판 다시 보기)");
+                    Console.WriteLine("  명령 : log 닉네임 (최근 판) / replay 판번호 (판 다시 보기) / rank (랭킹) / rebuild (랭킹 다시 채우기)");
                 }
             }
         }
@@ -108,6 +122,62 @@ namespace FishGame.Server
             catch (Exception ex) when (ex is TimeoutException || ex is MongoException)
             {
                 Console.WriteLine($"  MongoDB에서 못 읽음 ({ex.GetType().Name}) : 게임은 그대로");
+            }
+        }
+
+        // rank : 같은 랭킹을 Redis와 MySQL에서 각각 읽어서 결과와 걸린 시간 비교
+        private static async Task PrintRankAsync()
+        {
+            // 1. Redis
+            if (RedisStore.IsAvailable)
+            {
+                try
+                {
+                    var sw = Stopwatch.StartNew();
+                    List<RankRow> top = await RankingCache.TopAsync(RANK_COUNT);
+                    long total = await RankingCache.CountAsync();
+                    sw.Stop();
+
+                    Console.WriteLine($"  -- 랭킹 TOP {RANK_COUNT} (Redis, {sw.Elapsed.TotalMilliseconds:0.0}ms, 전체 {total}명) --");
+                    PrintRows(top);
+                }
+                catch (Exception ex) when (ex is RedisException || ex is TimeoutException)
+                {
+                    Console.WriteLine($"  Redis에서 못 읽음 ({ex.GetType().Name})");
+                }
+            }
+            else
+            {
+                Console.WriteLine("  Redis 연결 안 됨");
+            }
+
+            // 2. MySQL (원본)
+            try
+            {
+                var sw = Stopwatch.StartNew();
+                List<RankRow> top = await RankingRepository.TopAsync(RANK_COUNT);
+                sw.Stop();
+
+                Console.WriteLine($"  -- 같은 랭킹을 MySQL에서 ({sw.Elapsed.TotalMilliseconds:0.0}ms) --");
+                PrintRows(top);
+            }
+            catch (MySqlException ex)
+            {
+                Console.WriteLine($"  MySQL에서 못 읽음 ({ex.Number})");
+            }
+        }
+
+        private static void PrintRows(List<RankRow> rows)
+        {
+            if (rows.Count == 0)
+            {
+                Console.WriteLine("  랭킹 비어 있음");
+                return;
+            }
+
+            foreach (RankRow r in rows)
+            {
+                Console.WriteLine($"  {r.Rank,3}등  {r.Nickname}  {r.Score}점");
             }
         }
 

@@ -22,6 +22,9 @@ namespace FishGame.Server
         // 명령 보내는 창구 (가벼워서 쓸 때마다 받아도 됨)
         public static IDatabase Db0 => _mux!.GetDatabase();
 
+        // 끊겼다가 다시 붙었을 때 (랭킹을 MySQL에서 다시 채우려고)
+        public static event Action? Reconnected;
+
         // 서버 시작 때 한 번: 연결 -> 끊김/재연결 로그 걸기 -> PING
         public static async Task ConnectAsync()
         {
@@ -89,6 +92,7 @@ namespace FishGame.Server
                 Console.ForegroundColor = ConsoleColor.Green;
                 Console.WriteLine("[Redis] 다시 연결됨");
                 Console.ResetColor();
+                Reconnected?.Invoke();
             };
         }
     }

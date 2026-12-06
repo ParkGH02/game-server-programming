@@ -3,6 +3,7 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 using MongoDB.Driver;
+using System.Collections.Generic;
 
 namespace FishGame.Server
 {
@@ -51,7 +52,8 @@ namespace FishGame.Server
                         // MySQL 저장 뒤에 판 로그 (실패해도 이 함수 안에서 다 잡음)
                         await SaveLogAsync(game, gid);
 
-                        // TODO: 11단계 Redis 랭킹 갱신 (MySQL 저장 뒤에)
+                        // MySQL 저장 뒤에 Redis 랭킹 (실패해도 이 함수 안에서 다 잡음)
+                        await UpdateRankingAsync(game);
                     }
                     catch (Exception ex)
                     {
@@ -102,6 +104,38 @@ namespace FishGame.Server
                 // MongoDB가 꺼졌거나 끊김. 게임은 그대로
                 Console.ForegroundColor = ConsoleColor.Yellow;
                 Console.WriteLine($"[로그] MongoDB 저장 실패 (판 결과는 MySQL에 저장됨) : {ex.GetType().Name}");
+                Console.ResetColor();
+            }
+        }
+
+        // Redis 랭킹 갱신
+        // 원본은 방금 저장한 MySQL players.best_score. Redis는 빠른 사본
+        // 끊겨서 건너뛴 판은 Redis가 다시 붙을 때 MySQL에서 다시 채우면서 맞춰짐
+        // 예외는 여기서 다 잡음 (밖으로 새면 위 재시도 루프가 MySQL 저장을 또 함)
+        private static async Task UpdateRankingAsync(GameRecord game)
+        {
+            if (!RedisStore.IsAvailable) return;
+
+            try
+            {
+                var changed = new List<string>();
+
+                foreach (GameEntry e in game.Entries)
+                {
+                    // MySQL과 같은 값 (이번 판 죽기 전 최대 점수)
+                    if (await RankingCache.UpdateBestAsync(e.Nickname, e.BestScore))
+                    {
+                        changed.Add($"{e.Nickname} {e.BestScore}점");
+                    }
+                }
+
+                string text = changed.Count > 0 ? "최고 기록 " + string.Join(", ", changed) : "바뀐 최고 기록 없음";
+                Console.WriteLine($"[랭킹] {game.RoomId}번 방 판 -> Redis ({text})");
+            }
+            catch (Exception ex)
+            {
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine($"[랭킹] Redis 갱신 실패 (판 결과는 MySQL에 저장됨) : {ex.GetType().Name}");
                 Console.ResetColor();
             }
         }

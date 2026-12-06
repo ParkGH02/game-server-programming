@@ -41,6 +41,11 @@ namespace FishGame.Server
             await Db.CheckAsync();
             await MongoStore.ConnectAsync();
             await RedisStore.ConnectAsync();
+
+            // 랭킹: 시작 때 MySQL 원본으로 채우고, Redis가 다시 붙을 때마다 또 채움
+            await RankingCache.SyncAsync("서버 시작");
+            RedisStore.Reconnected += () => _ = RankingCache.SyncAsync("Redis 다시 연결");
+
             _ = Saves.RunAsync();
 
             // 1. UDP 열기 (받기는 따로 돎)
@@ -52,9 +57,9 @@ namespace FishGame.Server
             _listenSocket.Listen(100);
             Console.WriteLine($"[TCP] 포트 {TCP_PORT} 대기 중...");
 
-            // 서버 창 명령 (log, replay). 입력은 따로 기다림
+            // 서버 창 명령 ((log, replay, rank, rebuild)). 입력은 따로 기다림
             _ = ServerConsole.RunAsync();
-            Console.WriteLine("[명령] log 닉네임 / replay 판번호");
+            Console.WriteLine("[명령] log 닉네임 / replay 판번호 / rank / rebuild");
 
             // 3. 접속 받기 (끝날 때까지 반복)
             while (true)
