@@ -59,12 +59,18 @@ namespace FishGame.Server
             return list;
         }
 
-        // 내 순위 (1등부터). 랭킹에 없으면 null
+        // 내 순위와 점수 (랭킹에 없으면 null)
         // ZREVRANK는 0부터 세서 +1
-        public static async Task<int?> RankOfAsync(string nickname)
+        public static async Task<RankRow?> FindMeAsync(string nickname)
         {
-            long? r = await RedisStore.Db0.SortedSetRankAsync(KEY, nickname, Order.Descending);
-            return r == null ? null : (int)r.Value + 1;
+            IDatabase db = RedisStore.Db0;   // 두 번 부르니 받아 둠
+
+            long? r = await db.SortedSetRankAsync(KEY, nickname, Order.Descending);
+            if (r == null) return null;
+
+            double? score = await db.SortedSetScoreAsync(KEY, nickname);
+
+            return new RankRow { Rank = (int)r.Value + 1, Nickname = nickname, Score = (int)(score ?? 0) };
         }
 
         // 랭킹에 몇 명

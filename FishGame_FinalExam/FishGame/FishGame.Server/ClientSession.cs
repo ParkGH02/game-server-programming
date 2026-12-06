@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MySqlConnector;
 using Newtonsoft.Json;
+using StackExchange.Redis;
 
 namespace FishGame.Server
 {
@@ -23,6 +24,7 @@ namespace FishGame.Server
         private const int NICKNAME_MIN = 2;
         private const int NICKNAME_MAX = 12;   // players.nickname VARCHAR(12)
         private const int HISTORY_COUNT = 5;   // 전적에서 보여 줄 최근 판 수
+        private const int RANK_COUNT = 10;     // 랭킹에서 보여 줄 사람 수
 
         public int Id { get; }   // 게임 안 번호 (세션 번호). STATE, 방, 패킷에 이 번호를 씀
 
@@ -142,6 +144,10 @@ namespace FishGame.Server
 
                 case PacketType.HISTORY_REQ:
                     await HandleHistoryAsync();
+                    break;
+
+                case PacketType.RANKING_REQ:
+                    await HandleRankingAsync();
                     break;
 
                 default:
@@ -382,6 +388,63 @@ namespace FishGame.Server
             }
 
             await SendAsync(res);
+        }
+
+        // 전체 랭킹: TOP 10 + 내 순위
+        // Redis(빠른 사본) 먼저. 끊겼거나 실패하면 MySQL(원본)에서 같은 모양으로 -> Redis가 죽어도 랭킹은 보임
+        private async Task HandleRankingAsync()
+        {
+            var res = new RankingResPacket();
+
+            // 1. Redis
+            if (RedisStore.IsAvailable)
+            {
+                try
+                {
+                    List<RankRow> top = await RankingCache.TopAsync(RANK_COUNT);
+                    RankRow? me = await RankingCache.FindMeAsync(Nickname);
+                    long total = await RankingCache.CountAsync();
+
+                    FillRanking(res, top, me, total, "Redis");
+                }
+                catch (Exception ex) when (ex is RedisException || ex is TimeoutException)
+                {
+                    Console.WriteLine($"[랭킹] Redis에서 못 읽음 ({ex.GetType().Name}) -> MySQL에서 읽음");
+                }
+            }
+
+            // 2. MySQL (Redis가 끊겼거나 위에서 실패)
+            if (!res.Result)
+            {
+                try
+                {
+                    List<RankRow> top = await RankingRepository.TopAsync(RANK_COUNT);
+                    RankRow? me = await RankingRepository.FindMeAsync(Nickname);
+                    long total = await RankingRepository.CountAsync();
+
+                    FillRanking(res, top, me, total, "MySQL");
+                }
+                catch (MySqlException ex)
+                {
+                    res.Code = ResultCode.DbUnavailable;
+                    Console.WriteLine($"[DB] 랭킹 조회 실패 ({ex.Number}) {ex.Message}");
+                }
+            }
+
+            await SendAsync(res);
+        }
+
+        // 랭킹 결과를 패킷에 담기 (Redis, MySQL 같은 모양)
+        private static void FillRanking(RankingResPacket res, List<RankRow> top, RankRow? me, long total, string source)
+        {
+            res.Top = string.Join("|", top.Select(r => $"{r.Rank},{r.Nickname},{r.Score}"));
+            res.MyRank = me?.Rank ?? 0;
+            res.MyScore = me?.Score ?? 0;
+            res.Total = total;
+            res.Source = source;
+
+            res.Result = true;
+            res.Code = ResultCode.Ok;
         }
 
         // 아이디: 4~20자, 영어, 숫자, _ 만

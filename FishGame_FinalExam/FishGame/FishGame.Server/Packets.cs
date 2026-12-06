@@ -13,6 +13,7 @@
         public const int DROP_IN = 6;
         public const int HISTORY_REQ = 7;   // 전체 전적 요청
         public const int MATCH_CANCEL = 8;
+        public const int RANKING_REQ = 9;   // 전체 랭킹 요청
 
         // 응답
         public const int LOGIN_RES = 11;
@@ -23,6 +24,7 @@
         public const int DROP_IN_RES = 16;
         public const int HISTORY_RES = 17;
         public const int MATCH_CANCEL_RES = 18;
+        public const int RANKING_RES = 19;
 
         // 방
         public const int MATCHED = 20;
@@ -140,6 +142,18 @@
 
         // 최근 판 (최신순) "판번호,끝난시각,순위,인원,점수,킬,데스,아이템|..."
         public string Games { get; set; } = "";
+    }
+
+    // 전체 랭킹 (요청은 PacketBase, Type = RANKING_REQ)
+    public class RankingResPacket : ResponsePacket
+    {
+        public RankingResPacket() { Type = PacketType.RANKING_RES; }
+
+        public string Top { get; set; } = "";      // "순위,닉네임,점수|..." 10등까지
+        public int MyRank { get; set; }            // 0이면 랭킹에 없음 (아직 한 판도 안 함)
+        public int MyScore { get; set; }
+        public long Total { get; set; }            // 랭킹에 있는 사람 수
+        public string Source { get; set; } = "";   // 어디서 읽었나 "Redis" / "MySQL" (테스트)
     }
 
     // 방에 들어감 (나 포함 방 사람 전체)

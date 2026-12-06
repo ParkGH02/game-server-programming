@@ -68,5 +68,46 @@ namespace FishGame.Server
 
             return list;
         }
+
+        // 내 순위와 점수 (랭킹에 없으면 null)
+        // 1. 내 최고 점수 찾기 -> 2. 나보다 앞에 있는 사람 수 + 1
+        // 같은 점수면 닉네임 바이트가 큰 쪽이 앞 -> Redis ZREVRANK와 같은 순위
+        public static async Task<RankRow?> FindMeAsync(string nickname)
+        {
+            await using MySqlConnection conn = await Db.OpenAsync();
+
+            // 1. 내 최고 점수 (한 판도 안 했으면 랭킹 대상 아님)
+            await using var find = new MySqlCommand(
+                "SELECT best_score FROM players WHERE nickname = @nick AND play_count > 0", conn);
+            find.Parameters.AddWithValue("@nick", nickname);
+
+            object? found = await find.ExecuteScalarAsync();
+            if (found == null) return null;
+
+            int score = Convert.ToInt32(found);
+
+            // 2. 나보다 앞에 있는 사람 수
+            await using var count = new MySqlCommand(
+                "SELECT COUNT(*) FROM players " +
+                "WHERE nickname IS NOT NULL AND play_count > 0 " +
+                "AND (best_score > @score " +
+                "     OR (best_score = @score AND CAST(nickname AS BINARY) > CAST(@nick AS BINARY)))", conn);
+            count.Parameters.AddWithValue("@score", score);
+            count.Parameters.AddWithValue("@nick", nickname);
+
+            long ahead = Convert.ToInt64(await count.ExecuteScalarAsync());   // COUNT는 long
+
+            return new RankRow { Rank = (int)ahead + 1, Nickname = nickname, Score = score };
+        }
+
+        // 랭킹에 몇 명
+        public static async Task<long> CountAsync()
+        {
+            await using MySqlConnection conn = await Db.OpenAsync();
+            await using var cmd = new MySqlCommand(
+                "SELECT COUNT(*) FROM players WHERE nickname IS NOT NULL AND play_count > 0", conn);
+
+            return Convert.ToInt64(await cmd.ExecuteScalarAsync());
+        }
     }
 }

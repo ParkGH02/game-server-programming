@@ -13,7 +13,7 @@ namespace FishGame.TestClient
 {
     // 콘솔 테스트 클라이언트
     // 흐름: 접속 -> 아이디/비번 입력 -> 받은 패킷 출력 + 키 눌러서 패킷 보내기
-    // TCP: 가입, 로그인, 닉네임, 전적, 매칭, 난입, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
+    // TCP: 가입, 로그인, 닉네임, 전적, 랭킹, 매칭, 난입, 판 시작/끝, 아이템 먹음, 잡아먹기, 부활 / UDP: 이동(MOVE) 보내기, 위치(STATE), 아이템(ITEMS) 받기
     internal class Program
     {
         private const string SERVER_IP = "127.0.0.1";
@@ -82,7 +82,7 @@ namespace FishGame.TestClient
 
             // 4. 키 입력
             Console.WriteLine("L : 로그인 / R : 가입 / I : 아이디, 비번 다시 입력 / N : 닉네임 정하기");
-            Console.WriteLine("M : 매칭 요청 / J : 난입 / H : 내 전적 / WASD : 이동 / Q : 종료");
+            Console.WriteLine("M : 매칭 요청 / J : 난입 / H : 내 전적 / T : 랭킹 / WASD : 이동 / Q : 종료");
             while (true)
             {
                 ConsoleKey key = Console.ReadKey(true).Key;
@@ -120,6 +120,11 @@ namespace FishGame.TestClient
                     case ConsoleKey.H:
                         await PacketHelper.SendAsync(_socket, new PacketBase { Type = PacketType.HISTORY_REQ });
                         Console.WriteLine("[보냄] HISTORY_REQ");
+                        break;
+
+                    case ConsoleKey.T:
+                        await PacketHelper.SendAsync(_socket, new PacketBase { Type = PacketType.RANKING_REQ });
+                        Console.WriteLine("[보냄] RANKING_REQ");
                         break;
 
                     case ConsoleKey.M:
@@ -246,6 +251,19 @@ namespace FishGame.TestClient
                     Console.WriteLine($"[전적] {history.PlayCount}판 | 최고 {history.BestScore}점 | " +
                         $"킬 {history.TotalKills} 데스 {history.TotalDeaths} | 아이템 {history.TotalItems}개");
                     Console.WriteLine(HistoryText(history.Games));
+                    break;
+
+                case PacketType.RANKING_RES:
+                    RankingResPacket? ranking = JsonConvert.DeserializeObject<RankingResPacket>(json);
+                    if (ranking == null || !ranking.Result)
+                    {
+                        Console.WriteLine($"[랭킹] 실패 : {ranking?.Code}");
+                        break;
+                    }
+
+                    string mine = ranking.MyRank > 0 ? $"{ranking.MyRank}등 ({ranking.MyScore}점)" : "아직 없음 (한 판 하면 들어감)";
+                    Console.WriteLine($"[랭킹] 전체 {ranking.Total}명 | 내 순위 {mine} | {ranking.Source}에서 읽음");
+                    Console.WriteLine(RankText(ranking.Top));
                     break;
 
                 case PacketType.MATCH_RES:
@@ -563,6 +581,27 @@ namespace FishGame.TestClient
 
                 if (text.Length > 0) text += "\n";
                 text += $"  {parts[0]}등 {parts[1]} {parts[2]}점";
+            }
+
+            return text;
+        }
+
+        // "1,물고기2,50|2,물고기1,50" -> 한 줄에 한 명씩, 나는 "<- 나" 표시
+        private static string RankText(string top)
+        {
+            if (top.Length == 0) return "  (랭킹 비어 있음)";
+
+            string text = "";
+
+            foreach (string one in top.Split('|'))
+            {
+                string[] parts = one.Split(',');
+                if (parts.Length < 3) continue;
+
+                string me = parts[1] == _myNickname ? "  <- 나" : "";
+
+                if (text.Length > 0) text += "\n";
+                text += $"  {parts[0]}등 {parts[1]} {parts[2]}점{me}";
             }
 
             return text;
