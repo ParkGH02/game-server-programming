@@ -1,4 +1,5 @@
 {
   "ConnectionString": "Server=127.0.0.1;Port=3307;Database=fishgame;User ID=fish_server;Password=비밀번호;Connection Timeout=3;",
-  "Mongo": "mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=3000"
+  "Mongo": "mongodb://127.0.0.1:27017/?serverSelectionTimeoutMS=3000",
+  "Redis": "127.0.0.1:6379"
 }

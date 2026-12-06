@@ -37,9 +37,10 @@ namespace FishGame.Server
 
         public async Task StartAsync()
         {
-            // 0. DB 연결 확인 (MySQL, MongoDB. 실패해도 서버는 켜짐) + 저장 작업자 띄우기
+            // 0. DB 연결 확인 (MySQL, MongoDB, Redis. 실패해도 서버는 켜짐) + 저장 작업자 띄우기
             await Db.CheckAsync();
             await MongoStore.ConnectAsync();
+            await RedisStore.ConnectAsync();
             _ = Saves.RunAsync();
 
             // 1. UDP 열기 (받기는 따로 돎)
