@@ -208,7 +208,7 @@ namespace FishGame.Server
             await SendAsync(res);
         }
 
-        // 로그인: 아이디로 찾기 -> 비번 확인 -> 같은 계정 중복 확인(메모리, Redis 잠금) -> 로그인 상태로 -> 접속 시각
+        // 로그인: 형식 -> 실패 횟수 -> 아이디로 찾기 -> 비번 확인 -> 같은 계정 중복 확인(메모리, Redis 잠금) -> 로그인 상태로 -> 접속 시각
         private async Task HandleLoginAsync(string json)
         {
             LoginPacket? req = JsonConvert.DeserializeObject<LoginPacket>(json);
@@ -217,6 +217,7 @@ namespace FishGame.Server
             string loginId = req?.LoginId.Trim() ?? "";
             string password = req?.Password ?? "";
             LoginLock.Result lockResult = LoginLock.Result.NoRedis;
+            int blockedSeconds = 0;
 
             // 1. 검사
             if (IsLoggedIn)
@@ -226,6 +227,17 @@ namespace FishGame.Server
             else if (Db.ConnectionString.Length == 0)
             {
                 res.Code = ResultCode.DbUnavailable;
+            }
+            // 아이디 형식이 틀리면 그런 계정은 없음 -> DB까지 안 가고 같은 코드로
+            else if (!IsValidLoginId(loginId))
+            {
+                res.Code = ResultCode.WrongIdOrPassword;
+            }
+            // 5번 틀려서 막힌 아이디 (Redis, 맞는 비번이어도 막음)
+            else if ((blockedSeconds = await LoginLimit.BlockedSecondsAsync(loginId)) > 0)
+            {
+                res.Code = ResultCode.TooManyAttempts;
+                Console.WriteLine($"[로그인] {loginId} : {LoginLimit.MAX_FAILS}번 틀려서 막힘 (남은 {blockedSeconds}초)");
             }
             else
             {
@@ -237,6 +249,10 @@ namespace FishGame.Server
                     if (player == null || !PasswordHasher.Verify(password, player.PasswordHash))
                     {
                         res.Code = ResultCode.WrongIdOrPassword;
+
+                        // 틀린 횟수 +1 (없는 아이디도 셈 -> 어떤 아이디가 있는지 알아내기 어렵게)
+                        int fails = await LoginLimit.AddFailAsync(loginId);
+                        if (fails > 0) Console.WriteLine($"[로그인] {loginId} : 비번 틀림 ({fails}/{LoginLimit.MAX_FAILS})");
                     }
                     // 3. 같은 계정이 이 서버의 다른 창에서 로그인 중인지 (메모리, 확인과 넣기를 한 번에)
                     else if (!GameServer.Instance.TryAddOnline(player.Id, Id))
@@ -273,6 +289,9 @@ namespace FishGame.Server
 
             await SendAsync(res);
             if (!res.Result) return;
+
+            // 성공했으니 틀린 횟수 지우기 (기다리지 않음)
+            LoginLimit.Reset(LoginId);
 
             string nick = HasNickname ? Nickname : "없음";
             string lockText = lockResult == LoginLock.Result.Taken ? "Redis 잠금" : "메모리만";
@@ -511,11 +530,15 @@ namespace FishGame.Server
             return password.Length >= PASSWORD_MIN && password.Length <= PASSWORD_MAX;
         }
 
-        // 닉네임: 2~12자, 띄어쓰기와 , | 금지 (방 목록, 등수표를 , | 로 나누니까)
+        // 닉네임: 2~12자, 한글(가~힣, ㄱ~ㅣ), 영어, 숫자, _ 만 (허용 목록)
+        // 막을 것을 고르지 않고 허용할 것만 정함 -> 띄어쓰기, , |(방 목록, 등수표를 나누는 글자),
+        // 눈에 안 보이는 제어 문자(콘솔 색을 바꾸는 ESC 등, 로그 인젝션)가 한꺼번에 막힘
         private static bool IsValidNickname(string nickname)
         {
             if (nickname.Length < NICKNAME_MIN || nickname.Length > NICKNAME_MAX) return false;
-            return !nickname.Any(c => char.IsWhiteSpace(c) || c == ',' || c == '|');
+            return nickname.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'
+                                  || (c >= '가' && c <= '힣')
+                                  || (c >= 'ㄱ' && c <= 'ㅣ'));
         }
 
         // 실패 응답 하나 보내기 (Result false + 이유)

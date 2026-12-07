@@ -58,6 +58,7 @@
         IdAlreadyExists = 11,
         AlreadyLoggedIn = 12,
         IdOrPasswordInvalid = 13,   // 가입할 때 아이디나 비번 형식이 틀림
+        TooManyAttempts = 14,       // 비번을 5번 틀려서 5분 동안 로그인 막힘
 
         NicknameTaken = 20,
         NicknameInvalid = 21,   // 비었거나 너무 김
