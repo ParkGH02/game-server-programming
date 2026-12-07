@@ -1,8 +1,7 @@
 {
   "profiles": {
     "FishGame.Server": {
-      "commandName": "Project",
-      "commandLineArgs": "--round 60 --goal 50"
+      "commandName": "Project"
     }
   }
 }
