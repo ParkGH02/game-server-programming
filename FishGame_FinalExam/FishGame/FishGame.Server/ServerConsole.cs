@@ -15,6 +15,7 @@ namespace FishGame.Server
     //   rank           랭킹 TOP 10 (Redis와 MySQL 둘 다, 걸린 시간 비교)
     //   rebuild        Redis 랭킹을 MySQL에서 다시 채우기
     //   who            접속 중 목록 (Redis와 메모리 둘 다, 같은지 비교)
+    //   locks          로그인 잠금 (Redis 키 값, 남은 시간)
     // 입력 기다리기(ReadLine)는 Task.Run으로 따로 -> 접속 받기, 틱을 안 막음
     public static class ServerConsole
     {
@@ -52,9 +53,13 @@ namespace FishGame.Server
                 {
                     await PrintWhoAsync();
                 }
+                else if (cmd == "locks")
+                {
+                    await LoginLock.PrintAsync();
+                }
                 else if (cmd.Length > 0)
                 {
-                    Console.WriteLine("  명령 : log 닉네임 (최근 판) / replay 판번호 (판 다시 보기) / rank (랭킹) / rebuild (랭킹 다시 채우기) / who (접속 중)");
+                    Console.WriteLine("  명령 : log 닉네임 (최근 판) / replay 판번호 (판 다시 보기) / rank (랭킹) / rebuild (랭킹 다시 채우기) / who (접속 중) / locks (로그인 잠금)");
                 }
             }
         }

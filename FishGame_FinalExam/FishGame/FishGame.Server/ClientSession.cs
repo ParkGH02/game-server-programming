@@ -208,7 +208,7 @@ namespace FishGame.Server
             await SendAsync(res);
         }
 
-        // 로그인: 아이디로 찾기 -> 비번 확인 -> 같은 계정 중복 확인 -> 로그인 상태로 -> 접속 시각
+        // 로그인: 아이디로 찾기 -> 비번 확인 -> 같은 계정 중복 확인(메모리, Redis 잠금) -> 로그인 상태로 -> 접속 시각
         private async Task HandleLoginAsync(string json)
         {
             LoginPacket? req = JsonConvert.DeserializeObject<LoginPacket>(json);
@@ -216,6 +216,7 @@ namespace FishGame.Server
 
             string loginId = req?.LoginId.Trim() ?? "";
             string password = req?.Password ?? "";
+            LoginLock.Result lockResult = LoginLock.Result.NoRedis;
 
             // 1. 검사
             if (IsLoggedIn)
@@ -237,14 +238,21 @@ namespace FishGame.Server
                     {
                         res.Code = ResultCode.WrongIdOrPassword;
                     }
-                    // 3. 같은 계정이 다른 창에서 로그인 중인지 (확인과 넣기를 한 번에)
+                    // 3. 같은 계정이 이 서버의 다른 창에서 로그인 중인지 (메모리, 확인과 넣기를 한 번에)
                     else if (!GameServer.Instance.TryAddOnline(player.Id, Id))
                     {
                         res.Code = ResultCode.AlreadyLoggedIn;
                     }
+                    // 4. 다른 서버에서 로그인 중인지 (Redis 잠금). 막히면 3에서 넣은 것도 빼기
+                    else if ((lockResult = await LoginLock.TryTakeAsync(player.Id, Id)) == LoginLock.Result.Busy)
+                    {
+                        GameServer.Instance.RemoveOnline(player.Id, Id);
+                        res.Code = ResultCode.AlreadyLoggedIn;
+                        Console.WriteLine($"[로그인] {player.LoginId} : 다른 곳에서 로그인 중 (Redis {LoginLock.Key(player.Id)})");
+                    }
                     else
                     {
-                        // 4. 로그인 상태로
+                        // 5. 로그인 상태로
                         IsLoggedIn = true;
                         DbId = player.Id;
                         LoginId = player.LoginId;
@@ -267,12 +275,13 @@ namespace FishGame.Server
             if (!res.Result) return;
 
             string nick = HasNickname ? Nickname : "없음";
-            Console.WriteLine($"[로그인] 세션 {Id} : {LoginId} (DB 번호 {DbId}, 닉네임 {nick})");
+            string lockText = lockResult == LoginLock.Result.Taken ? "Redis 잠금" : "메모리만";
+            Console.WriteLine($"[로그인] 세션 {Id} : {LoginId} (DB 번호 {DbId}, 닉네임 {nick}, {lockText})");
 
             // Redis 접속표 (닉네임 없으면 안 넣음, 기다리지 않음)
             PresenceCache.SetOnline(Nickname);
 
-            // 5. 접속 시각 (실패해도 로그인은 그대로)
+            // 6. 접속 시각 (실패해도 로그인은 그대로)
             try
             {
                 await PlayerRepository.TouchLoginAsync(DbId);
@@ -547,6 +556,9 @@ namespace FishGame.Server
 
             // 로그인 중 표에서 빼기 (같은 계정으로 다시 로그인할 수 있게)
             if (IsLoggedIn) GameServer.Instance.RemoveOnline(DbId, Id);
+
+            // Redis 잠금 풀기 (내 것일 때만, 기다리지 않음)
+            if (IsLoggedIn) LoginLock.Release(DbId, Id);
 
             // Redis 접속표에서 빼기 (기다리지 않음)
             if (IsLoggedIn) PresenceCache.SetOffline(Nickname);

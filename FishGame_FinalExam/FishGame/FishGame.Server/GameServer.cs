@@ -50,6 +50,11 @@ namespace FishGame.Server
             await PresenceCache.SyncAsync("서버 시작");
             RedisStore.Reconnected += () => _ = PresenceCache.SyncAsync("Redis 다시 연결");
 
+            // 로그인 잠금: 20초마다 연장, Redis가 다시 붙으면 바로 다시 잡기
+            _ = LoginLock.RunRefreshAsync();
+            RedisStore.Reconnected += () => _ = LoginLock.SyncAsync("Redis 다시 연결");
+            Console.WriteLine($"[로그인] 중복 로그인 잠금 : Redis fish:login:{{DB 번호}} (이 서버 번호 {LoginLock.ServerId})");
+
             _ = Saves.RunAsync();
 
             // 1. UDP 열기 (받기는 따로 돎)
@@ -61,9 +66,9 @@ namespace FishGame.Server
             _listenSocket.Listen(100);
             Console.WriteLine($"[TCP] 포트 {TCP_PORT} 대기 중...");
 
-            // 서버 창 명령 (log, replay, rank, rebuild, who). 입력은 따로 기다림
+            // 서버 창 명령 (log, replay, rank, rebuild, who, locks). 입력은 따로 기다림
             _ = ServerConsole.RunAsync();
-            Console.WriteLine("[명령] log 닉네임 / replay 판번호 / rank / rebuild / who");
+            Console.WriteLine("[명령] log 닉네임 / replay 판번호 / rank / rebuild / who / locks");
 
             // 3. 접속 받기 (끝날 때까지 반복)
             while (true)
@@ -106,6 +111,12 @@ namespace FishGame.Server
                 .OrderBy(s => s.Nickname, StringComparer.Ordinal)
                 .Select(s => new PresenceCache.Entry { Nickname = s.Nickname, RoomId = s.Room?.Id ?? 0 })
                 .ToList();
+        }
+
+        // 로그인한 세션 전부 (닉네임 없어도). 로그인 잠금 연장에서 씀
+        public List<ClientSession> LoggedInSessions()
+        {
+            return _sessions.Values.Where(s => s.IsLoggedIn && !s.IsClosed).ToList();
         }
 
         // 로그인 중 표에 넣기. 이미 있으면(다른 창에서 로그인 중) false
