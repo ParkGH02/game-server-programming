@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Linq;
+using System.Net;
 using System.Threading.Tasks;
 
 namespace FishGame.Server
@@ -24,6 +26,20 @@ namespace FishGame.Server
                 }
             }
             Console.WriteLine($"[설정] 판 길이 {GameLoop.RoundSeconds}초 | 목표 {GameLoop.GoalScore}점");
+
+            // 접속 받는 곳: 기본은 이 PC(127.0.0.1)만. --public 이면 모든 네트워크(0.0.0.0)
+            // 모든 네트워크로 열어 두면 인터넷의 스캐너도 들어옴 (12-07에 실제로 35.210.103.88에서 이상한 패킷이 옴)
+            if (args.Contains("--public"))
+            {
+                GameServer.ListenAddress = IPAddress.Any;
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine("[설정] 접속 받는 곳 : 모든 네트워크 (--public). 방화벽 확인할 것");
+                Console.ResetColor();
+            }
+            else
+            {
+                Console.WriteLine("[설정] 접속 받는 곳 : 이 PC만 (127.0.0.1). 다른 PC에서 접속하려면 --public");
+            }
 
             var server = new GameServer();
             await server.StartAsync();

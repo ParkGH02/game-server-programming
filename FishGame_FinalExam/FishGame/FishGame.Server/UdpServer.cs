@@ -20,7 +20,7 @@ namespace FishGame.Server
         public void Start()
         {
             _socket = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
-            _socket.Bind(new IPEndPoint(IPAddress.Any, UDP_PORT));
+            _socket.Bind(new IPEndPoint(GameServer.ListenAddress, UDP_PORT));
             Console.WriteLine($"[UDP] 포트 {UDP_PORT} 대기 중...");
 
             _ = ReceiveLoopAsync();

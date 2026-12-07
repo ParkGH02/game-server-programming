@@ -15,6 +15,9 @@ namespace FishGame.Server
     {
         public const int TCP_PORT = 7777;
 
+        // 접속 받는 주소 (TCP, UDP 같이). 기본은 이 PC만, 실행 인자 --public 이면 IPAddress.Any
+        public static IPAddress ListenAddress { get; set; } = IPAddress.Loopback;
+
         public static GameServer Instance { get; private set; } = null!;
 
         public Matchmaker Matchmaker { get; } = new();
@@ -62,7 +65,7 @@ namespace FishGame.Server
 
             // 2. TCP 소켓 열기
             _listenSocket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-            _listenSocket.Bind(new IPEndPoint(IPAddress.Any, TCP_PORT));
+            _listenSocket.Bind(new IPEndPoint(ListenAddress, TCP_PORT));
             _listenSocket.Listen(100);
             Console.WriteLine($"[TCP] 포트 {TCP_PORT} 대기 중...");
 
