@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
 using System.Threading.Tasks;
 
 namespace FishGame.Server
@@ -51,7 +52,17 @@ namespace FishGame.Server
                 _ = server.ShutdownAsync();
             };
 
-            await server.StartAsync();
+            // 포트를 이미 누가 쓰고 있으면(서버가 이미 켜져 있음) 긴 예외 대신 한 줄로 알려 주고 끝냄
+            try
+            {
+                await server.StartAsync();
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+            {
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine($"[오류] 포트 {GameServer.TCP_PORT}(TCP) 또는 {UdpServer.UDP_PORT}(UDP)를 이미 쓰는 중 : 서버가 이미 켜져 있나? 그 창을 quit으로 끄고 다시 켜기");
+                Console.ResetColor();
+            }
         }
     }
 }

@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="FishGame.LoadTest/FishGame.LoadTest.csproj" />
   <Project Path="FishGame.Server/FishGame.Server.csproj" />
   <Project Path="FishGame.TestClient/FishGame.TestClient.csproj" />
 </Solution>

@@ -16,6 +16,7 @@ namespace FishGame.Server
     public class GameLoop
     {
         public const int TICK_MS = 33;
+        private const int MAX_BEHIND_TICKS = 5;   // 이만큼 넘게 밀리면 따라잡기 포기
         public const int WAIT_SECONDS = 3;
         public const int DEFAULT_ROUND_SECONDS = 180;
         public const int DEFAULT_GOAL_SCORE = 300;
@@ -122,13 +123,20 @@ namespace FishGame.Server
             };
         }
 
+        // 고정 간격 루프 : "다음 틱 시각"을 33ms씩 더해 두고 그때까지만 기다림
+        // 처음에는 Tick() 뒤에 Task.Delay(33)로 쉬었는데, 윈도우 타이머가 약 15.6ms 단위로만 깨워서
+        // 실제로는 45ms쯤 쉼 -> 1초에 22번만 돌았음 (부하 테스트 STATE 초당 21.8번으로 발견)
+        // 다음 틱 시각 기준으로 기다리면 늦게 깬 다음 틱은 덜 기다려서 평균이 33ms(초당 30번)에 맞춰짐
         private async Task RunAsync()
         {
+            var clock = Stopwatch.StartNew();
+            double nextAt = 0;   // 다음 틱 시각 (clock 기준 ms)
+
             try
             {
                 while (!_stopped)
                 {
-                    // 틱 처리 시간 재기 (대기 시간 Delay는 빼고). 33ms를 넘으면 다음 틱이 밀림 -> 경고
+                    // 틱 처리 시간 재기 (기다리는 시간은 빼고). 33ms를 넘으면 다음 틱이 밀림 -> 경고
                     var sw = Stopwatch.StartNew();
                     Tick();
                     sw.Stop();
@@ -142,7 +150,18 @@ namespace FishGame.Server
                         Console.ResetColor();
                     }
 
-                    await Task.Delay(TICK_MS);
+                    nextAt += TICK_MS;
+                    double wait = nextAt - clock.Elapsed.TotalMilliseconds;
+
+                    if (wait > 0)
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(wait));
+                    }
+                    else if (wait < -TICK_MS * MAX_BEHIND_TICKS)
+                    {
+                        // 너무 밀렸으면(서버가 잠깐 멈춤 등) 따라잡지 말고 지금부터 다시 셈 (틱이 몰아서 돌지 않게)
+                        nextAt = clock.Elapsed.TotalMilliseconds;
+                    }
                 }
             }
             catch (Exception ex)
