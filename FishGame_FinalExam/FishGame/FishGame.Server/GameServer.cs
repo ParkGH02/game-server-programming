@@ -16,6 +16,9 @@ namespace FishGame.Server
         public const int TCP_PORT = 7777;
         private const int STATS_SECONDS = 30;        // [통계] 찍는 간격
         private const int END_WAIT_MS = 3000;        // 종료 때 판들이 끝날 때까지 기다리는 최대 시간
+        private const int CLEANUP_SECONDS = 10;      // 오래 가만히 있는 접속 찾는 간격
+        private const int LOGIN_TIMEOUT_SECONDS = 60;   // 접속하고 이 시간 안에 로그인 안 하면 끊음
+        private const int IDLE_SECONDS = 600;           // 대기실에서 이 시간 동안 아무것도 안 보내면 끊음 (10분)
 
         // 접속 받는 주소 (TCP, UDP 같이). 기본은 이 PC만, 실행 인자 --public 이면 IPAddress.Any
         public static IPAddress ListenAddress { get; set; } = IPAddress.Loopback;
@@ -80,8 +83,9 @@ namespace FishGame.Server
             _ = ServerConsole.RunAsync();
             Console.WriteLine("[명령] log 닉네임 / replay 판번호 / rank / rebuild / who / locks / stats / quit");
 
-            // 통계는 30초마다
+            // 통계는 30초마다, 접속 정리는 10초마다
             _ = RunStatsAsync();
+            _ = RunCleanupAsync();
 
             // 3. 접속 받기 (끝날 때까지 반복). quit이면 소켓이 닫혀서 예외로 빠져나옴
             while (!_closing)
@@ -168,6 +172,34 @@ namespace FishGame.Server
             {
                 await Task.Delay(STATS_SECONDS * 1000);
                 if (!_closing) ServerStats.Print();
+            }
+        }
+
+        // 오래 가만히 있는 접속 정리 (10초마다)
+        // 1. 로그인 안 하고 60초 -> 끊음 (접속만 해 두고 자리 차지하는 것 막기)
+        // 2. 로그인했는데 대기실에서 10분 동안 아무것도 안 보냄 -> 끊음 (선 뽑힌 클라처럼 죽은 접속도 여기서 정리)
+        //    방에 있거나 매칭 기다리는 사람은 안 끊음 (가만히 있어도 정상)
+        private async Task RunCleanupAsync()
+        {
+            while (!_closing)
+            {
+                await Task.Delay(CLEANUP_SECONDS * 1000);
+                if (_closing) break;
+
+                foreach (ClientSession s in _sessions.Values.ToList())
+                {
+                    if (s.IsClosed) continue;
+
+                    if (!s.IsLoggedIn && s.ConnectedSeconds >= LOGIN_TIMEOUT_SECONDS)
+                    {
+                        s.Kick($"로그인 안 하고 {LOGIN_TIMEOUT_SECONDS}초");
+                    }
+                    else if (s.IsLoggedIn && s.Room == null && !Matchmaker.IsWaiting(s)
+                             && s.IdleSeconds >= IDLE_SECONDS)
+                    {
+                        s.Kick($"대기실에서 {IDLE_SECONDS / 60}분 동안 아무것도 안 함");
+                    }
+                }
             }
         }
 

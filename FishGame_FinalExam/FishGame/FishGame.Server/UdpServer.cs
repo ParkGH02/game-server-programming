@@ -76,6 +76,9 @@ namespace FishGame.Server
             // 3. 출처: TCP로 접속한 IP와 같아야 함 (남의 번호로 보내기 방지)
             if (!from.Address.Equals(session.RemoteIp)) return;
 
+            // 검사를 통과한 UDP도 "살아 있음"으로 셈 (판 중에는 TCP를 거의 안 보냄)
+            session.Touch();
+
             switch (parts[0])
             {
                 case UdpPacket.HELLO:

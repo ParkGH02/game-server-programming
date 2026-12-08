@@ -29,6 +29,12 @@ namespace FishGame.Server
             get { lock (_lock) return _waiting.Count; }
         }
 
+        // 매칭 기다리는 중인지 (오래 가만히 있는 접속 정리에서 씀. 기다리는 사람은 안 끊음)
+        public bool IsWaiting(ClientSession session)
+        {
+            lock (_lock) return _waiting.Contains(session);
+        }
+
         public void Request(ClientSession session)
         {
             lock (_lock)

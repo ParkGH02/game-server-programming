@@ -26,6 +26,15 @@ namespace FishGame.Server
         private const int HISTORY_COUNT = 5;   // 전적에서 보여 줄 최근 판 수
         private const int RANK_COUNT = 10;     // 랭킹에서 보여 줄 사람 수
 
+        // 요청 도배 막기
+        // 1. 패킷 수 : 1초에 MAX_PACKETS_PER_SEC개까지. 넘는 건 처리 안 함. 넘은 초가 FLOOD_KICK_COUNT번 쌓이면 끊음
+        // 2. DB 요청 : 로그인, 가입, 닉네임, 전적, 랭킹, 접속 중은 DB_COOLDOWN_MS에 1번까지. 더 빠르면 TooFast
+        //    (T 한 번 = Redis 3번 또는 MySQL 3번이라 1번보다 엄격하게)
+        // 이동은 UDP라 여기 안 들어옴 (UDP는 사람별 큐 MAX_PENDING개로 막음)
+        private const int MAX_PACKETS_PER_SEC = 10;
+        private const int FLOOD_KICK_COUNT = 3;
+        private const int DB_COOLDOWN_MS = 500;
+
         public int Id { get; }   // 게임 안 번호 (세션 번호). STATE, 방, 패킷에 이 번호를 씀
 
         // 로그인 정보 (로그인 전에는 비어 있음)
@@ -48,6 +57,20 @@ namespace FishGame.Server
 
         public bool IsClosed => _closed == 1;
 
+        // 접속 시각, 마지막으로 뭔가 보낸 시각 (Environment.TickCount64, ms). 접속 정리에서 씀
+        // _lastActive는 TCP 받기와 UDP 받기 두 곳에서 써서 Interlocked
+        private readonly long _connectedAt = Environment.TickCount64;
+        private long _lastActive = Environment.TickCount64;
+
+        public long ConnectedSeconds => (Environment.TickCount64 - _connectedAt) / 1000;
+        public long IdleSeconds => (Environment.TickCount64 - Interlocked.Read(ref _lastActive)) / 1000;
+
+        // 도배 검사용 (RunAsync 한 곳에서만 써서 lock 없음)
+        private long _floodWindowStart = 0;   // 지금 세고 있는 1초가 시작된 시각
+        private int _floodCount = 0;          // 그 1초 동안 받은 패킷 수
+        private int _floodStrikes = 0;        // 한도를 넘은 초가 몇 번이었나
+        private long _lastDbRequest = 0;      // 마지막 DB 요청 시각
+
         public ClientSession(int id, Socket socket)
         {
             Id = id;
@@ -55,14 +78,25 @@ namespace FishGame.Server
             RemoteIp = ((IPEndPoint)socket.RemoteEndPoint!).Address;
         }
 
+        // 뭔가 받았음 (TCP 패킷, 검사 통과한 UDP)
+        public void Touch()
+        {
+            Interlocked.Exchange(ref _lastActive, Environment.TickCount64);
+        }
+
         public async Task RunAsync()
         {
             try
             {
-                while (true)
+                while (!IsClosed)   // 서버가 끊었으면(Kick) 그만
                 {
                     string? json = await PacketHelper.ReceiveAsync(_socket);
                     if (json == null) break;   // 상대가 끊었거나 이상한 패킷
+
+                    Touch();
+
+                    // 도배면 처리 안 함 (너무 심하면 이 안에서 끊김)
+                    if (IsFlooding()) continue;
 
                     await HandlePacketAsync(json);
                 }
@@ -106,6 +140,18 @@ namespace FishGame.Server
             {
                 Console.WriteLine($"[경고] 세션 {Id} : 로그인 전 패킷 무시 (Type {type})");
                 return;
+            }
+
+            // DB를 쓰는 요청은 0.5초에 1번까지
+            if (UsesDb(type))
+            {
+                long now = Environment.TickCount64;
+                if (now - _lastDbRequest < DB_COOLDOWN_MS)
+                {
+                    await SendFailAsync(ResponseTypeOf(type), ResultCode.TooFast);
+                    return;
+                }
+                _lastDbRequest = now;
             }
 
             switch (type)
@@ -521,6 +567,72 @@ namespace FishGame.Server
             res.Code = ResultCode.Ok;
         }
 
+        // 1초에 받은 패킷 수 세기. 한도를 넘었으면 true (그 패킷은 처리 안 함)
+        // 1초 창(window)마다 새로 셈. 한도를 넘은 초가 FLOOD_KICK_COUNT번이면 끊음
+        private bool IsFlooding()
+        {
+            long now = Environment.TickCount64;
+
+            // 1초가 지났으면 새로 세기
+            if (now - _floodWindowStart >= 1000)
+            {
+                _floodWindowStart = now;
+                _floodCount = 0;
+            }
+
+            _floodCount++;
+            if (_floodCount <= MAX_PACKETS_PER_SEC) return false;
+
+            // 이번 1초에서 처음 넘었을 때만 경고 + 횟수 +1 (넘은 패킷마다 찍으면 로그가 도배됨)
+            if (_floodCount == MAX_PACKETS_PER_SEC + 1)
+            {
+                _floodStrikes++;
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine($"[도배] 세션 {Id} ({WhoText()}) : 1초에 {MAX_PACKETS_PER_SEC}개 넘음 -> 무시 ({_floodStrikes}/{FLOOD_KICK_COUNT})");
+                Console.ResetColor();
+
+                if (_floodStrikes >= FLOOD_KICK_COUNT)
+                {
+                    Kick($"도배 {FLOOD_KICK_COUNT}번");
+                }
+            }
+            return true;
+        }
+
+        // DB(MySQL, Redis)를 쓰는 요청인가
+        private static bool UsesDb(int type)
+        {
+            return type == PacketType.LOGIN || type == PacketType.REGISTER
+                || type == PacketType.CHECK_NICKNAME || type == PacketType.CONFIRM_NICKNAME
+                || type == PacketType.HISTORY_REQ || type == PacketType.RANKING_REQ
+                || type == PacketType.ONLINE_REQ;
+        }
+
+        // 요청 번호 -> 응답 번호 (Packets.cs 규칙 : 1~9는 +10, 접속 중은 60 -> 61)
+        private static int ResponseTypeOf(int type)
+        {
+            return type == PacketType.ONLINE_REQ ? PacketType.ONLINE_RES : type + 10;
+        }
+
+        // 서버가 끊기 (도배, 로그인 안 함, 오래 가만히). 이유를 남기고 Disconnect
+        public void Kick(string why)
+        {
+            if (IsClosed) return;
+
+            ServerStats.AddKick();
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine($"[정리] 세션 {Id} ({WhoText()}) : {why} -> 끊음");
+            Console.ResetColor();
+
+            Disconnect();
+        }
+
+        // 로그에 찍을 이름 (로그인 전 / 닉네임 / 아이디)
+        private string WhoText()
+        {
+            return !IsLoggedIn ? "로그인 전" : (HasNickname ? Nickname : LoginId);
+        }
+
         // 아이디: 4~20자, 영어, 숫자, _ 만
         private static bool IsValidLoginId(string loginId)
         {
@@ -590,8 +702,7 @@ namespace FishGame.Server
             // Redis 접속표에서 빼기 (기다리지 않음)
             if (IsLoggedIn) PresenceCache.SetOffline(Nickname);
 
-            string who = !IsLoggedIn ? "로그인 전" : (HasNickname ? Nickname : LoginId);
-            Console.WriteLine($"[퇴장] 세션 {Id} ({who}) | 현재 {GameServer.Instance.SessionCount}명");
+            Console.WriteLine($"[퇴장] 세션 {Id} ({WhoText()}) | 현재 {GameServer.Instance.SessionCount}명");
         }
     }
 }
