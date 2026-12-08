@@ -71,6 +71,10 @@ namespace FishGame.Server
             {
                 // 클라 창을 그냥 닫는 등 갑자기 끊긴 경우. 정상 퇴장으로 봄
             }
+            catch (Exception ex) when (IsClosed && (ex is SocketException || ex is ObjectDisposedException))
+            {
+                // 서버가 먼저 소켓을 닫은 경우 (quit 등). 받던 중이라 예외가 나는데 정상
+            }
             catch (Exception ex)
             {
                 Console.WriteLine($"[오류] 세션 {Id} : {ex.Message}");

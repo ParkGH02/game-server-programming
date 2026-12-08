@@ -14,6 +14,8 @@ namespace FishGame.Server
     public class GameServer
     {
         public const int TCP_PORT = 7777;
+        private const int STATS_SECONDS = 30;        // [통계] 찍는 간격
+        private const int END_WAIT_MS = 3000;        // 종료 때 판들이 끝날 때까지 기다리는 최대 시간
 
         // 접속 받는 주소 (TCP, UDP 같이). 기본은 이 PC만, 실행 인자 --public 이면 IPAddress.Any
         public static IPAddress ListenAddress { get; set; } = IPAddress.Loopback;
@@ -32,6 +34,10 @@ namespace FishGame.Server
         private readonly ConcurrentDictionary<int, int> _online = new();
 
         public int SessionCount => _sessions.Count;
+
+        // 안전한 종료
+        private volatile bool _closing = false;
+        private readonly TaskCompletionSource _shutdownDone = new();
 
         public GameServer()
         {
@@ -58,7 +64,8 @@ namespace FishGame.Server
             RedisStore.Reconnected += () => _ = LoginLock.SyncAsync("Redis 다시 연결");
             Console.WriteLine($"[로그인] 중복 로그인 잠금 : Redis fish:login:{{DB 번호}} (이 서버 번호 {LoginLock.ServerId})");
 
-            _ = Saves.RunAsync();
+            // 저장 작업자 + 실패한 판 파일 다시 넣기
+            Saves.Start();
 
             // 1. UDP 열기 (받기는 따로 돎)
             Udp.Start();
@@ -69,14 +76,25 @@ namespace FishGame.Server
             _listenSocket.Listen(100);
             Console.WriteLine($"[TCP] 포트 {TCP_PORT} 대기 중...");
 
-            // 서버 창 명령 (log, replay, rank, rebuild, who, locks). 입력은 따로 기다림
+            // 서버 창 명령 (log, replay, rank, rebuild, who, locks, stats, quit). 입력은 따로 기다림
             _ = ServerConsole.RunAsync();
-            Console.WriteLine("[명령] log 닉네임 / replay 판번호 / rank / rebuild / who / locks");
+            Console.WriteLine("[명령] log 닉네임 / replay 판번호 / rank / rebuild / who / locks / stats / quit");
 
-            // 3. 접속 받기 (끝날 때까지 반복)
-            while (true)
+            // 통계는 30초마다
+            _ = RunStatsAsync();
+
+            // 3. 접속 받기 (끝날 때까지 반복). quit이면 소켓이 닫혀서 예외로 빠져나옴
+            while (!_closing)
             {
-                Socket client = await _listenSocket.AcceptAsync();
+                Socket client;
+                try
+                {
+                    client = await _listenSocket.AcceptAsync();
+                }
+                catch (Exception ex) when (_closing && (ex is SocketException || ex is ObjectDisposedException))
+                {
+                    break;
+                }
 
                 int id = Interlocked.Increment(ref _nextSessionId);
                 var session = new ClientSession(id, client);
@@ -86,6 +104,70 @@ namespace FishGame.Server
 
                 // 4. 세션은 따로 돌게 두고 바로 다음 접속 받기
                 _ = session.RunAsync();
+            }
+
+            // 종료 정리가 다 끝날 때까지 기다렸다가 돌아감 (돌아가면 프로그램이 끝남)
+            await _shutdownDone.Task;
+        }
+
+        // 안전한 종료 (서버 창 quit, Ctrl+C)
+        // 순서: 새 접속 막기 -> 진행 중인 판 끝내기(결과는 저장 큐로) -> 저장 큐 비우기(실패하면 파일)
+        //       -> 접속 끊기(로그인 잠금, 접속표 정리) -> Redis에 남은 명령 보내고 닫기
+        // 그냥 창을 닫으면 저장 큐에 남은 판, 진행 중인 판이 사라짐
+        public async Task ShutdownAsync()
+        {
+            if (_closing) return;
+            _closing = true;
+
+            Console.ForegroundColor = ConsoleColor.Yellow;
+            Console.WriteLine("[종료] 시작 : 새 접속 막기");
+            Console.ResetColor();
+
+            try
+            {
+                // 1. 새 접속 막기 (AcceptAsync가 예외로 끝남)
+                _listenSocket?.Close();
+
+                // 2. 진행 중인 판 끝내기 (각 방 틱이 다음 틱에 끝냄)
+                int rooms = Matchmaker.EndAll();
+                Console.WriteLine($"[종료] 진행 중인 판 {rooms}개 끝내는 중");
+
+                var wait = System.Diagnostics.Stopwatch.StartNew();
+                while (Matchmaker.RoomCount > 0 && wait.ElapsedMilliseconds < END_WAIT_MS)
+                {
+                    await Task.Delay(GameLoop.TICK_MS);
+                }
+
+                // 3. 저장 큐 비우기 (남은 판 저장, 실패하면 파일로)
+                Console.WriteLine($"[종료] 저장 대기 {Saves.Pending}개 저장하는 중");
+                await Saves.CompleteAsync();
+
+                // 4. 접속 끊기 (로그인 잠금, 접속표는 Disconnect가 정리)
+                foreach (ClientSession s in _sessions.Values.ToList())
+                {
+                    s.Disconnect();
+                }
+
+                // 5. Redis에 남은 명령(잠금 풀기 등) 다 보내고 닫기
+                await RedisStore.CloseAsync();
+
+                Console.ForegroundColor = ConsoleColor.Green;
+                Console.WriteLine("[종료] 끝 : 판 결과 저장, 접속 정리 완료");
+                Console.ResetColor();
+            }
+            finally
+            {
+                _shutdownDone.TrySetResult();
+            }
+        }
+
+        // [통계] 30초마다 (끄는 중이면 그만)
+        private async Task RunStatsAsync()
+        {
+            while (!_closing)
+            {
+                await Task.Delay(STATS_SECONDS * 1000);
+                if (!_closing) ServerStats.Print();
             }
         }
 

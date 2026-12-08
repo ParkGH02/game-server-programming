@@ -42,6 +42,15 @@ namespace FishGame.Server
             }
 
             var server = new GameServer();
+
+            // Ctrl+C도 quit처럼 안전하게 끄기 (바로 꺼지지 않게 막고 종료 정리 시작)
+            // 창의 X 버튼으로 닫으면 이걸 못 함 -> quit이나 Ctrl+C로 끄기
+            Console.CancelKeyPress += (_, e) =>
+            {
+                e.Cancel = true;
+                _ = server.ShutdownAsync();
+            };
+
             await server.StartAsync();
         }
     }

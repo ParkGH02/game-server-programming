@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Threading.Tasks;
@@ -41,6 +42,7 @@ namespace FishGame.Server
 
         private bool _started = false;
         private volatile bool _stopped = false;
+        private volatile bool _endRequested = false;   // 서버 종료 때 다른 스레드가 켬 -> 다음 틱에서 끝냄
 
         // 판 안 사람, 아이템 (틱 스레드만 씀)
         private readonly Dictionary<int, Player> _players = new();
@@ -75,6 +77,16 @@ namespace FishGame.Server
         public void Stop()
         {
             _stopped = true;
+        }
+
+        // 판 시작했나 (대기 3초가 끝났나). 시작 전에 끝나면 저장 안 함
+        public bool HasStarted => _started;
+
+        // 서버 종료: 다른 스레드(서버 창)에서 부름 -> 표시만 하고 다음 틱에서 틱 스레드가 끝냄
+        // 바로 End를 부르면 틱 스레드와 동시에 점수를 읽고 써서 꼬임
+        public void RequestEnd()
+        {
+            _endRequested = true;
         }
 
         // 방에 들어옴 / 나감 (Matchmaker lock 안에서 불림 -> 큐에만 넣고 다음 틱에 반영)
@@ -116,7 +128,20 @@ namespace FishGame.Server
             {
                 while (!_stopped)
                 {
+                    // 틱 처리 시간 재기 (대기 시간 Delay는 빼고). 33ms를 넘으면 다음 틱이 밀림 -> 경고
+                    var sw = Stopwatch.StartNew();
                     Tick();
+                    sw.Stop();
+
+                    double ms = sw.Elapsed.TotalMilliseconds;
+                    ServerStats.AddTick(ms);
+                    if (ms > TICK_MS)
+                    {
+                        Console.ForegroundColor = ConsoleColor.Yellow;
+                        Console.WriteLine($"[틱] {_room.Id}번 방 틱이 {ms:0.0}ms 걸림 (기준 {TICK_MS}ms)");
+                        Console.ResetColor();
+                    }
+
                     await Task.Delay(TICK_MS);
                 }
             }
@@ -133,6 +158,13 @@ namespace FishGame.Server
             // 1. 들어오고 나간 사람 반영, 아이템 채우기 (대기 중에도 보이게)
             ApplyJoinLeave();
             FillItems();
+
+            // 서버 종료 요청이 왔으면 지금 점수로 끝냄
+            if (_endRequested)
+            {
+                End(EndReason.ServerStop);
+                return;
+            }
 
             // 2. 대기 중: 입력은 버리고 위치만 알림
             if (!_started)

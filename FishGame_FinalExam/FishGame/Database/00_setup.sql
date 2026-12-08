@@ -32,7 +32,7 @@ CREATE TABLE games (
     gid         INT       NOT NULL AUTO_INCREMENT,
     started_at  DATETIME  NOT NULL,
     ended_at    DATETIME  NOT NULL,
-    end_reason  TINYINT   NOT NULL,                    -- 0 TimeOver, 1 ScoreReached
+    end_reason  TINYINT   NOT NULL,                    -- 0 TimeOver, 1 ScoreReached, 2 ServerStop
     PRIMARY KEY (gid)
 );
 

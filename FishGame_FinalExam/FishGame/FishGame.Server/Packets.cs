@@ -78,6 +78,7 @@
     {
         TimeOver = 0,
         ScoreReached = 1,   // 목표 점수 도달
+        ServerStop = 2,     // 서버 종료 (quit, Ctrl+C). 그때까지 점수로 끝내고 저장
     }
 
     // 모든 패킷의 공통 부분. 받을 때 Type만 먼저 읽어서 종류를 고름

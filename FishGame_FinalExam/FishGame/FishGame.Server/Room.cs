@@ -117,7 +117,8 @@ namespace FishGame.Server
             });
 
             // 3. 결과 저장 요청 (큐에 넣기만, DB 저장은 SaveQueue 작업자가)
-            if (ranked.Count > 0)
+            // 대기 3초 중에 끝난 판(서버 종료)은 한 게 없어서 저장 안 함
+            if (ranked.Count > 0 && Loop.HasStarted)
             {
                 GameServer.Instance.Saves.Enqueue(MakeRecord(reason, ranked));
             }

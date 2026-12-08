@@ -18,6 +18,17 @@ namespace FishGame.Server
         private readonly Dictionary<int, Room> _rooms = new();
         private int _nextRoomId = 0;
 
+        // 통계용
+        public int RoomCount
+        {
+            get { lock (_lock) return _rooms.Count; }
+        }
+
+        public int WaitingCount
+        {
+            get { lock (_lock) return _waiting.Count; }
+        }
+
         public void Request(ClientSession session)
         {
             lock (_lock)
@@ -144,6 +155,20 @@ namespace FishGame.Server
 
                 room.End(reason);
                 Console.WriteLine($"[방] {room.Id}번 방 닫음 | 방 {_rooms.Count}개");
+            }
+        }
+
+        // 서버 종료: 진행 중인 판 전부 끝내 달라고 부탁 (각 방 틱 스레드가 다음 틱에 끝냄) -> 방 수
+        public int EndAll()
+        {
+            lock (_lock)
+            {
+                foreach (Room room in _rooms.Values)
+                {
+                    room.Loop.RequestEnd();
+                }
+
+                return _rooms.Count;
             }
         }
 

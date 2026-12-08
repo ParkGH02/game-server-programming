@@ -72,6 +72,15 @@ namespace FishGame.Server
             }
         }
 
+        // 서버 끌 때: 보내기만 하고 답을 안 기다린 명령(FireAndForget)까지 다 보내고 닫기
+        public static async Task CloseAsync()
+        {
+            if (_mux == null) return;
+
+            await _mux.CloseAsync(allowCommandsToComplete: true);
+            _mux = null;
+        }
+
         // 끊김, 다시 붙음을 로그로
         // mux 안에는 연결이 2개(명령용 Interactive, 구독용 Subscription) -> 명령용만 찍음 (안 그러면 두 번씩 찍힘)
         private static void HookEvents(ConnectionMultiplexer mux)
