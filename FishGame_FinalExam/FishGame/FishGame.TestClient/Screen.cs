@@ -27,7 +27,7 @@ namespace FishGame.TestClient
         private const int REFRESH_MS = 500;    // 바뀐 게 없어도 이 간격으로 다시 (무적 표시가 끝나는 것 등)
         private const int MAX_LOGS = 200;
 
-        private const string HELP_TEXT = "L로그인 R가입 I다시 N닉네임 | M매칭 J난입 H전적 T랭킹 O접속 | WASD이동 Q종료";
+        private const string HELP_TEXT = "L로그인 R가입 I다시 N닉네임 | M매칭 J난입 H전적 T랭킹 O접속 | WASD이동 P예측 G지연 Q종료";
 
         // 색
         private const ConsoleColor ME = ConsoleColor.Green;

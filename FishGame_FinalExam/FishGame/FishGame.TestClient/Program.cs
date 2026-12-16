@@ -20,6 +20,8 @@ namespace FishGame.TestClient
         private const int SERVER_PORT = 7777;
         private const int SERVER_UDP_PORT = 7778;
         private const int MOVE_COOLDOWN_MS = 100;   // 서버 걸음 간격(3틱, 약 100ms)과 맞춤
+        private const int FAKE_LAG_MS = 200;        // G로 켜는 가짜 지연 (테스트용)
+        private const int MAX_PENDING = 5;          // 서버도 사람마다 입력을 5개까지만 쌓음 (넘으면 옛것을 버림)
         private const int UDP_BUFFER_SIZE = 4096;
 
         // 서버 규칙과 맞춤 (표시용)
@@ -49,6 +51,14 @@ namespace FishGame.TestClient
         // 이동
         private static int _moveSeq = 0;
         private static DateTime _lastMoveAt = DateTime.MinValue;
+        private static DateTime _moveFrom = DateTime.MinValue;   // 판 시작 시각. 그 전 입력은 서버가 안 씀 -> 안 보냄
+
+        // 클라 예측 : 키를 누르면 내 화면에서 먼저 한 칸 움직이고, STATE가 오면 서버 위치로 다시 맞춤(보정)
+        // 위치를 정하는 건 여전히 서버 (서버 권위). 클라는 서버 규칙(한 칸, 맵 밖 막기)대로 미리 그려 보기만 함
+        // _pending : 보냈는데 서버가 아직 처리했다고(AckSeq) 안 알려 준 입력. _lock 안에서만
+        private static readonly List<(int Seq, int Dx, int Dy)> _pending = new();
+        private static volatile bool _predict = true;    // P로 켜고 끔 (차이 비교용)
+        private static volatile bool _fakeLag = false;   // G로 켜고 끔. 같은 PC는 지연이 거의 없어서 예측 효과를 보려고 MOVE를 늦게 보냄
 
         // 화면에 그릴 데이터. 받기 스레드(TCP, UDP)와 그리기 작업이 같이 써서 _lock 안에서만 읽고 씀
         private static readonly object _lock = new();
@@ -145,6 +155,16 @@ namespace FishGame.TestClient
                         string target = ReadInput("들어갈 친구 닉네임 : ");
                         await PacketHelper.SendAsync(_socket, new DropInPacket { TargetNickname = target });
                         LogSent($"DROP_IN -> {target}");
+                        break;
+
+                    case ConsoleKey.P:
+                        _predict = !_predict;
+                        Log(Tag("[예측]", INFO), P(_predict ? " 켬 : 키를 누르면 바로 움직임" : " 끔 : 서버 STATE가 와야 움직임"));
+                        break;
+
+                    case ConsoleKey.G:
+                        _fakeLag = !_fakeLag;
+                        Log(Tag("[지연]", INFO), P(_fakeLag ? $" 켬 : 이동을 {FAKE_LAG_MS}ms 늦게 보냄 (테스트용)" : " 끔"));
                         break;
 
                     case ConsoleKey.W: TryMove(0, -1); break;
@@ -368,6 +388,8 @@ namespace FishGame.TestClient
                         Log(Tag("[판]", HEAD), P($" 진행 중에 들어옴 | 남은 시간 {start.Remain}초"));
                     }
 
+                    _moveFrom = DateTime.UtcNow.AddSeconds(start.Wait);
+
                     // UDP는 잃어버릴 수 있어서 한 번 더 등록
                     SendUdp($"{UdpPacket.HELLO}|{_myId}");
                     break;
@@ -418,6 +440,7 @@ namespace FishGame.TestClient
                     lock (_lock)
                     {
                         _players.Clear();
+                        _pending.Clear();
                         _items.Clear();
                         _safeUntil.Clear();
                         _lastStateBody = "";
@@ -437,11 +460,38 @@ namespace FishGame.TestClient
 
             // 서버가 약 100ms에 한 칸만 움직이니까 더 빨리 보내도 소용없음
             DateTime now = DateTime.UtcNow;
+            if (now < _moveFrom) return;   // 판 시작 전 (예측과 서버가 어긋나지 않게)
             if ((now - _lastMoveAt).TotalMilliseconds < MOVE_COOLDOWN_MS) return;
             _lastMoveAt = now;
 
             _moveSeq++;
-            SendUdp($"{UdpPacket.MOVE}|{_myId}|{_moveSeq}|{dx}|{dy}");
+
+            // 예측 : 살아 있으면(STATE에 내가 있으면) 입력을 남겨 두고 내 화면에서 먼저 한 칸
+            // 보내기 전에 남겨야 함 (보내자마자 STATE가 오면 이 입력이 처리된 걸 못 알아챔)
+            lock (_lock)
+            {
+                if (_players.TryGetValue(_myId, out (int X, int Y, int Score) me))
+                {
+                    _pending.Add((_moveSeq, dx, dy));
+                    if (_pending.Count > MAX_PENDING) _pending.RemoveAt(0);   // 서버가 계속 처리를 안 하면 화면만 멀리 가지 않게
+                    if (_predict) _players[_myId] = (StepX(me.X, dx), StepY(me.Y, dy), me.Score);
+                }
+            }
+            _dirty = true;
+
+            string move = $"{UdpPacket.MOVE}|{_myId}|{_moveSeq}|{dx}|{dy}";
+            if (_fakeLag) _ = SendUdpLaterAsync(move, FAKE_LAG_MS);
+            else SendUdp(move);
+        }
+
+        // 서버 MovePlayers와 같은 규칙 : 한 칸, 맵 밖으로 못 나감
+        private static int StepX(int x, int dx) => Math.Clamp(x + dx, 0, MAP_WIDTH - 1);
+        private static int StepY(int y, int dy) => Math.Clamp(y + dy, 0, MAP_HEIGHT - 1);
+
+        private static async Task SendUdpLaterAsync(string message, int delayMs)
+        {
+            await Task.Delay(delayMs);
+            SendUdp(message);
         }
 
         private static void SendUdp(string message)
@@ -497,16 +547,23 @@ namespace FishGame.TestClient
         }
 
         // STATE|AckSeq|id,x,y,점수|... : 위치, 점수만 저장 (그리기는 맵이). 죽은 사람은 안 옴
+        // AckSeq = 서버가 마지막으로 처리한 내 MOVE 번호 -> 보정에 씀
         private static void HandleState(string[] parts)
         {
-            if (parts.Length < 2) return;
+            if (parts.Length < 2 || !int.TryParse(parts[1], out int ack)) return;
 
             string body = string.Join("|", parts.Skip(2));
+            string fix = "";
 
             lock (_lock)
             {
-                if (body == _lastStateBody) return;
-                _lastStateBody = body;
+                // 위치도 처리 번호도 같으면 다시 안 그림
+                string key = ack + "|" + body;
+                if (key == _lastStateBody) return;
+                _lastStateBody = key;
+
+                // 지금 화면에 그리고 있던 내 위치 (예측이 맞았는지 비교용)
+                bool hadMe = _players.TryGetValue(_myId, out (int X, int Y, int Score) shown);
 
                 _players.Clear();
                 foreach (string one in parts.Skip(2))
@@ -519,9 +576,43 @@ namespace FishGame.TestClient
 
                     _players[id] = (x, y, score);
                 }
+
+                (int X, int Y)? now = Reconcile(ack);
+                if (hadMe && now != null && (now.Value.X != shown.X || now.Value.Y != shown.Y))
+                {
+                    fix = $" 서버와 달라서 맞춤 ({shown.X},{shown.Y}) -> ({now.Value.X},{now.Value.Y})";
+                }
             }
 
+            if (_predict && fix != "") Log(Tag("[예측]", DIM), P(fix));
             _dirty = true;
+        }
+
+        // 보정 : 서버가 처리한 입력(AckSeq 이하)은 버리고, 남은 입력을 서버 위치에 다시 적용 (_lock 안에서 부름)
+        // 죽어서 STATE에 내가 없으면 남은 입력도 버림 (서버도 죽은 동안 입력을 버림)
+        // 반환 : 그릴 내 위치 (죽었으면 null)
+        private static (int X, int Y)? Reconcile(int ack)
+        {
+            _pending.RemoveAll(m => m.Seq <= ack);
+
+            if (!_players.TryGetValue(_myId, out (int X, int Y, int Score) server))
+            {
+                _pending.Clear();
+                return null;
+            }
+
+            if (!_predict) return (server.X, server.Y);
+
+            int x = server.X;
+            int y = server.Y;
+            foreach (var (_, dx, dy) in _pending)
+            {
+                x = StepX(x, dx);
+                y = StepY(y, dy);
+            }
+
+            _players[_myId] = (x, y, server.Score);
+            return (x, y);
         }
 
         // ITEMS|아이템id,x,y|... : 좌표만 저장
@@ -554,6 +645,7 @@ namespace FishGame.TestClient
                 _names.Clear();
                 _marks.Clear();
                 _players.Clear();
+                _pending.Clear();
                 _items.Clear();
                 _safeUntil.Clear();
                 _lastStateBody = "";
